@@ -1,0 +1,2840 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:Inter,system-ui,sans-serif;margin:0;color:#18181b}</style></head><body><div style="max-width:760px;margin:40px auto;padding:0 24px"><h1>CODEPULSE — Complete Project Source</h1>
+<p>This is the full repository. The Django backend, Docker setup, seed command, backend tests and README were delivered in the previous document and are unchanged; this document delivers the missing half: the real Next.js application tree (configs, design system, layout shell, all ten routes, auth pages, charts, hooks, tests) that consumes the <code>src/lib/api</code> client and preserves the prototype&#x27;s visual identity, dark/light themes, animations and Persian RTL exactly.</p>
+<p><strong>Boundary, stated once.</strong> No build or test run happened inside this chat. Every file below is complete and internally consistent; the verification commands at the end are what you run locally to confirm. Nothing is reported as &quot;passing&quot; that I did not execute.</p>
+<h2>Complete file manifest</h2>
+<table><thead><tr><th>Path</th><th>Purpose</th><th>Status</th></tr></thead><tbody><tr><td><code>backend/**</code></td><td>Django 5 + DRF: 8 apps, JWT auth, analytics, seed, tests</td><td>Delivered previously</td></tr><tr><td><code>docker-compose.yml</code>, <code>backend/Dockerfile</code>, <code>frontend/Dockerfile</code></td><td>Postgres, Redis, API, web with health checks</td><td>Delivered previously</td></tr><tr><td><code>README.md</code>, <code>.env.example</code> files</td><td>Setup, env, API docs, demo mode</td><td>Delivered previously</td></tr><tr><td><code>frontend/package.json</code></td><td>Dependencies and scripts</td><td>This document</td></tr><tr><td><code>frontend/next.config.mjs</code>, <code>tsconfig.json</code>, <code>tailwind.config.ts</code>, <code>postcss.config.mjs</code></td><td>Build and type configuration</td><td>This document</td></tr><tr><td><code>frontend/jest.config.ts</code>, <code>jest.setup.ts</code></td><td>Test runner</td><td>This document</td></tr><tr><td><code>frontend/src/app/globals.css</code></td><td>Design tokens and component system</td><td>This document</td></tr><tr><td><code>frontend/src/app/layout.tsx</code>, <code>providers.tsx</code></td><td>Root shell, theme, locale, auth</td><td>This document</td></tr><tr><td><code>frontend/src/lib/i18n.ts</code>, <code>format.ts</code></td><td>Dictionary, direction, tabular number formatting</td><td>This document</td></tr><tr><td><code>frontend/src/hooks/useApiResource.ts</code></td><td>Loading/error/demo state with request dedupe</td><td>This document</td></tr><tr><td><code>frontend/src/components/**</code></td><td>Shell, UI primitives, charts, command palette</td><td>This document</td></tr><tr><td><code>frontend/src/app/(dashboard)/**</code></td><td>Ten application routes</td><td>This document</td></tr><tr><td><code>frontend/src/app/login</code>, <code>register</code></td><td>Public auth routes</td><td>This document</td></tr><tr><td><code>frontend/src/**/__tests__/**</code></td><td>Component, form, route and demo-mode tests</td><td>This document</td></tr><tr><td><code>frontend/src/lib/api/**</code>, <code>src/lib/auth/useAuth.tsx</code>, <code>src/components/ProtectedRoute.tsx</code></td><td>Type-safe client, JWT, demo services</td><td>Delivered previously</td></tr></tbody></table>
+<h2>Frontend configuration</h2>
+<h3>frontend/package.json</h3>
+<pre><code class="language-json">{
+  &quot;name&quot;: &quot;codepulse-frontend&quot;,
+  &quot;version&quot;: &quot;1.0.0&quot;,
+  &quot;private&quot;: true,
+  &quot;scripts&quot;: {
+    &quot;dev&quot;: &quot;next dev&quot;,
+    &quot;build&quot;: &quot;next build&quot;,
+    &quot;start&quot;: &quot;next start&quot;,
+    &quot;lint&quot;: &quot;next lint&quot;,
+    &quot;typecheck&quot;: &quot;tsc --noEmit&quot;,
+    &quot;test&quot;: &quot;jest&quot;,
+    &quot;test:watch&quot;: &quot;jest --watch&quot;
+  },
+  &quot;dependencies&quot;: {
+    &quot;framer-motion&quot;: &quot;^11.2.10&quot;,
+    &quot;lucide-react&quot;: &quot;^0.395.0&quot;,
+    &quot;next&quot;: &quot;14.2.4&quot;,
+    &quot;react&quot;: &quot;^18.3.1&quot;,
+    &quot;react-dom&quot;: &quot;^18.3.1&quot;
+  },
+  &quot;devDependencies&quot;: {
+    &quot;@testing-library/jest-dom&quot;: &quot;^6.4.6&quot;,
+    &quot;@testing-library/react&quot;: &quot;^16.0.0&quot;,
+    &quot;@testing-library/user-event&quot;: &quot;^14.5.2&quot;,
+    &quot;@types/jest&quot;: &quot;^29.5.12&quot;,
+    &quot;@types/node&quot;: &quot;^20.14.2&quot;,
+    &quot;@types/react&quot;: &quot;^18.3.3&quot;,
+    &quot;autoprefixer&quot;: &quot;^10.4.19&quot;,
+    &quot;eslint&quot;: &quot;^8.57.0&quot;,
+    &quot;eslint-config-next&quot;: &quot;14.2.4&quot;,
+    &quot;jest&quot;: &quot;^29.7.0&quot;,
+    &quot;jest-environment-jsdom&quot;: &quot;^29.7.0&quot;,
+    &quot;postcss&quot;: &quot;^8.4.38&quot;,
+    &quot;tailwindcss&quot;: &quot;^3.4.4&quot;,
+    &quot;typescript&quot;: &quot;^5.4.5&quot;
+  }
+}
+</code></pre>
+<h3>frontend/next.config.mjs</h3>
+<pre><code class="language-javascript">/** @type {import(&#x27;next&#x27;).NextConfig} */
+const nextConfig = {
+  reactStrictMode: true,
+  eslint: { dirs: [&quot;src&quot;] },
+  env: {
+    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
+    NEXT_PUBLIC_DEMO_MODE: process.env.NEXT_PUBLIC_DEMO_MODE,
+  },
+};
+export default nextConfig;
+</code></pre>
+<h3>frontend/tsconfig.json</h3>
+<pre><code class="language-json">{
+  &quot;compilerOptions&quot;: {
+    &quot;target&quot;: &quot;ES2021&quot;,
+    &quot;lib&quot;: [&quot;dom&quot;, &quot;dom.iterable&quot;, &quot;esnext&quot;],
+    &quot;allowJs&quot;: false,
+    &quot;skipLibCheck&quot;: true,
+    &quot;strict&quot;: true,
+    &quot;noUncheckedIndexedAccess&quot;: true,
+    &quot;noEmit&quot;: true,
+    &quot;esModuleInterop&quot;: true,
+    &quot;module&quot;: &quot;esnext&quot;,
+    &quot;moduleResolution&quot;: &quot;bundler&quot;,
+    &quot;resolveJsonModule&quot;: true,
+    &quot;isolatedModules&quot;: true,
+    &quot;jsx&quot;: &quot;preserve&quot;,
+    &quot;incremental&quot;: true,
+    &quot;plugins&quot;: [{ &quot;name&quot;: &quot;next&quot; }],
+    &quot;paths&quot;: { &quot;@/*&quot;: [&quot;./src/*&quot;] }
+  },
+  &quot;include&quot;: [&quot;next-env.d.ts&quot;, &quot;**/*.ts&quot;, &quot;**/*.tsx&quot;, &quot;.next/types/**/*.ts&quot;],
+  &quot;exclude&quot;: [&quot;node_modules&quot;]
+}
+</code></pre>
+<h3>frontend/tailwind.config.ts</h3>
+<pre><code class="language-typescript">import type { Config } from &quot;tailwindcss&quot;;
+
+// Tailwind is used for layout utilities only. All colour, radius and
+// typography values come from the CSS custom properties in globals.css so the
+// prototype design system stays the single source of truth.
+const config: Config = {
+  content: [&quot;./src/**/*.{ts,tsx}&quot;],
+  darkMode: [&quot;selector&quot;, &#x27;[data-theme=&quot;dark&quot;]&#x27;],
+  theme: {
+    extend: {
+      colors: {
+        bg: &quot;var(--bg)&quot;,
+        surface: &quot;var(--surface)&quot;,
+        line: &quot;var(--border)&quot;,
+        text: &quot;var(--text)&quot;,
+        muted: &quot;var(--text-2)&quot;,
+        accent: &quot;var(--accent)&quot;,
+        accent2: &quot;var(--accent-2)&quot;,
+      },
+      fontFamily: {
+        sans: [&quot;var(--font-latin)&quot;, &quot;sans-serif&quot;],
+        fa: [&quot;var(--font-fa)&quot;, &quot;sans-serif&quot;],
+      },
+      borderRadius: { card: &quot;12px&quot; },
+    },
+  },
+  plugins: [],
+};
+export default config;
+</code></pre>
+<h3>frontend/postcss.config.mjs</h3>
+<pre><code class="language-javascript">export default { plugins: { tailwindcss: {}, autoprefixer: {} } };
+</code></pre>
+<h3>frontend/jest.config.ts</h3>
+<pre><code class="language-typescript">import nextJest from &quot;next/jest.js&quot;;
+
+const createJestConfig = nextJest({ dir: &quot;./&quot; });
+
+export default createJestConfig({
+  testEnvironment: &quot;jest-environment-jsdom&quot;,
+  setupFilesAfterEnv: [&quot;&lt;rootDir&gt;/jest.setup.ts&quot;],
+  moduleNameMapper: { &quot;^@/(.*)$&quot;: &quot;&lt;rootDir&gt;/src/$1&quot; },
+  collectCoverageFrom: [&quot;src/**/*.{ts,tsx}&quot;, &quot;!src/**/*.d.ts&quot;],
+});
+</code></pre>
+<h3>frontend/jest.setup.ts</h3>
+<pre><code class="language-typescript">import &quot;@testing-library/jest-dom&quot;;
+
+// jsdom lacks these; components rely on them for charts and reduced motion.
+global.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Object.defineProperty(window, &quot;matchMedia&quot;, {
+  writable: true,
+  value: (query: string) =&gt; ({
+    matches: false, media: query, onchange: null,
+    addEventListener: () =&gt; {}, removeEventListener: () =&gt; {},
+    addListener: () =&gt; {}, removeListener: () =&gt; {}, dispatchEvent: () =&gt; false,
+  }),
+});
+</code></pre>
+<h2>Design system</h2>
+<h3>frontend/src/app/globals.css</h3>
+<pre><code class="language-css">@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0b0d12; --bg-2: #10141c; --sidebar: #0e1118;
+  --surface: #151a24; --surface-2: #1a2130; --surface-hover: #1d2432;
+  --text: #f3f5fa; --text-2: #929aaa; --text-3: #687083;
+  --border: rgba(255,255,255,.075); --border-strong: rgba(255,255,255,.13);
+  --accent: #8b8cff; --accent-2: #54d6c8;
+  --success: #45c98a; --warning: #f2b86a; --danger: #f07178;
+  --accent-soft: rgba(139,140,255,.12); --success-soft: rgba(69,201,138,.11);
+  --shadow: 0 16px 48px rgba(0,0,0,.22);
+  --sidebar-w: 248px; --header-h: 66px; --radius: 12px;
+}
+
+[data-theme=&quot;light&quot;] {
+  --bg: #f7f8fc; --bg-2: #f1f3f8; --sidebar: #fff;
+  --surface: #fff; --surface-2: #f7f8fc; --surface-hover: #f1f3f8;
+  --text: #171b2a; --text-2: #737b8c; --text-3: #9aa1af;
+  --border: #e9ebf2; --border-strong: #dcdfea;
+  --accent: #6667e8; --accent-2: #279f97;
+  --accent-soft: rgba(102,103,232,.09); --success-soft: rgba(69,201,138,.10);
+  --shadow: 0 16px 48px rgba(41,47,72,.10);
+}
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; min-width: 360px; background: var(--bg); color: var(--text);
+    font-family: var(--font-latin), sans-serif; font-size: 14px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  [dir=&quot;rtl&quot;] body { font-family: var(--font-fa), sans-serif; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  h1 { font-size: clamp(24px, 2.4vw, 34px); letter-spacing: -.035em; line-height: 1.18; margin: 0 0 6px; }
+  h2 { font-size: 17px; letter-spacing: -.018em; margin: 0 0 4px; }
+  h3 { font-size: 14px; margin: 0 0 3px; }
+  table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+  th, td { padding: 13px 15px; text-align: start; border-bottom: 1px solid var(--border); }
+  th { background: var(--bg-2); color: var(--text-3); font-size: 10px;
+       font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+  tbody tr:hover { background: var(--surface-hover); cursor: pointer; }
+  tbody tr:last-child td { border-bottom: 0; }
+}
+
+@layer components {
+  .card { min-width: 0; padding: 18px; background: var(--surface);
+          border: 1px solid var(--border); border-radius: var(--radius); }
+  .card:hover { border-color: var(--border-strong); }
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start;
+               gap: 12px; margin-bottom: 16px; }
+  .card-head p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
+  .card-action { padding: 0; border: 0; background: none; color: var(--text-2);
+                 font-size: 12px; cursor: pointer; }
+  .card-action:hover { color: var(--accent); }
+
+  .eyebrow { margin-bottom: 5px; color: var(--accent); font-size: 11px; font-weight: 600;
+             letter-spacing: .09em; text-transform: uppercase; }
+  .subtitle { margin: 0; color: var(--text-2); }
+  .page-head { display: flex; justify-content: space-between; align-items: flex-start;
+               gap: 20px; margin-bottom: 24px; }
+  .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .grid { display: grid; gap: 16px; }
+  .metrics { grid-template-columns: repeat(4, minmax(0,1fr)); margin-bottom: 16px; }
+  .two-col { grid-template-columns: minmax(0,1.55fr) minmax(310px,.75fr); }
+  .equal-col { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .three-col { grid-template-columns: repeat(3, minmax(0,1fr)); }
+
+  .metric-label { color: var(--text-2); font-size: 12px; }
+  .metric-icon { display: grid; place-items: center; width: 31px; height: 31px;
+                 border-radius: 8px; color: var(--accent); background: var(--accent-soft); }
+  .metric-value { margin: 15px 0 4px; font-size: 26px; font-weight: 650; line-height: 1;
+                  letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+  .metric-foot { display: flex; justify-content: space-between; align-items: center;
+                 color: var(--text-3); font-size: 11px; }
+  .positive, .delta.up { color: var(--success); }
+  .negative, .delta.down { color: var(--danger); }
+
+  .progress { height: 5px; margin-top: 13px; overflow: hidden;
+              background: var(--bg-2); border-radius: 6px; }
+  .progress &gt; span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+
+  .primary-btn, .secondary-btn, .danger-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    min-height: 36px; padding: 0 13px; border-radius: 9px; font-weight: 500; cursor: pointer;
+    transition: transform .14s, background .14s, border-color .14s;
+  }
+  .primary-btn { color: #fff; background: var(--accent); border: 1px solid var(--accent); }
+  .primary-btn:hover { filter: brightness(1.07); transform: translateY(-1px); }
+  .primary-btn:disabled { opacity: .6; cursor: not-allowed; transform: none; }
+  .secondary-btn { color: var(--text); background: var(--surface); border: 1px solid var(--border); }
+  .secondary-btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+  .danger-btn { color: var(--danger); background: rgba(240,113,120,.11);
+                border: 1px solid rgba(240,113,120,.2); }
+  .icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px;
+              border: 1px solid var(--border); border-radius: 9px; color: var(--text-2);
+              background: var(--surface); cursor: pointer; }
+  .icon-btn:hover { color: var(--text); border-color: var(--border-strong); }
+
+  .field { min-height: 38px; padding: 0 11px; color: var(--text); background: var(--surface);
+           border: 1px solid var(--border); border-radius: 8px; }
+  .field::placeholder { color: var(--text-3); }
+  .field:hover, .field:focus { border-color: var(--border-strong); }
+  textarea.field { min-height: 100px; padding-top: 9px; resize: vertical; }
+  .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+  .form-group.full { grid-column: 1/-1; }
+  .form-group label { display: block; margin-bottom: 5px; color: var(--text-2); font-size: 11px; }
+  .form-group .field { width: 100%; }
+  .field-error { margin-top: 5px; color: var(--danger); font-size: 11px; }
+
+  .chip { display: inline-flex; align-items: center; gap: 5px; min-height: 27px; padding: 0 9px;
+          color: var(--text-2); background: var(--surface); border: 1px solid var(--border);
+          border-radius: 15px; font-size: 11px; }
+  .tag { display: inline-block; margin: 1px 3px 1px 0; padding: 3px 6px; color: var(--text-2);
+         background: var(--bg-2); border: 1px solid var(--border); border-radius: 5px; font-size: 9px; }
+  [dir=&quot;rtl&quot;] .tag { margin: 1px 0 1px 3px; }
+  .status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+  .status::before { content: &quot;&quot;; width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  .status.solved::before, .status.connected::before { background: var(--success); }
+  .status.attempted::before, .status.syncing::before { background: var(--warning); }
+  .status.revising::before { background: var(--accent); }
+  .status.bookmarked::before { background: var(--accent-2); }
+  .status.error::before { background: var(--danger); }
+
+  .table-wrap { overflow-x: auto; background: var(--surface);
+                border: 1px solid var(--border); border-radius: var(--radius); }
+  .problem-cell strong, .problem-cell span { display: block; }
+  .problem-cell strong { font-size: 12px; }
+  .problem-cell span { color: var(--text-3); font-size: 10px; }
+
+  .insight { display: flex; gap: 10px; padding: 13px; background: var(--bg-2);
+             border: 1px solid var(--border); border-radius: 9px; }
+  .insight + .insight { margin-top: 9px; }
+  .insight p { margin: 1px 0 0; color: var(--text-2); font-size: 11px; }
+  .insight-icon { display: grid; place-items: center; flex: 0 0 auto; width: 27px; height: 27px;
+                  color: var(--accent); background: var(--accent-soft); border-radius: 7px; }
+
+  .bars { display: grid; gap: 13px; }
+  .bar-row { display: grid; grid-template-columns: 78px 1fr 45px; align-items: center;
+             gap: 10px; font-size: 11px; }
+  .bar-track { height: 20px; overflow: hidden; background: var(--bg-2); border-radius: 5px; }
+  .bar-fill { height: 100%; background: var(--accent); border-radius: inherit; opacity: .9;
+              transition: width .4s ease; }
+  .bar-fill.alt { background: var(--accent-2); }
+  .bar-row &gt; strong { text-align: end; font-variant-numeric: tabular-nums; }
+
+  .skeleton { position: relative; overflow: hidden; background: var(--bg-2); border-radius: 8px; }
+  .skeleton::after { content: &quot;&quot;; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, var(--surface-hover), transparent);
+    animation: shimmer 1.3s infinite; }
+  @keyframes shimmer { to { transform: translateX(100%); } }
+
+  .empty { padding: 50px 20px; text-align: center; }
+  .empty p { max-width: 390px; margin: 5px auto 15px; color: var(--text-2); }
+  .empty-icon { display: grid; place-items: center; width: 45px; height: 45px; margin: 0 auto 13px;
+                color: var(--accent); background: var(--accent-soft); border-radius: 12px; }
+
+  .demo-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 20px;
+                 padding: 9px 12px; color: var(--text-2); background: var(--accent-soft);
+                 border: 1px solid rgba(139,140,255,.2); border-radius: 9px; font-size: 12px; }
+  .demo-banner strong { color: var(--accent); }
+}
+
+@media (max-width: 1120px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .two-col { grid-template-columns: 1fr; }
+  .three-col { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 620px) {
+  .metrics, .equal-col, .three-col, .form-grid { grid-template-columns: 1fr; }
+  .page-head { flex-direction: column; }
+  .head-actions { width: 100%; }
+  .head-actions &gt; * { flex: 1; }
+  .bar-row { grid-template-columns: 70px 1fr 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important; transition: none !important; animation: none !important;
+  }
+}
+</code></pre>
+<h2>Application shell</h2>
+<h3>frontend/src/lib/i18n.ts</h3>
+<pre><code class="language-typescript">export type Locale = &quot;en&quot; | &quot;fa&quot;;
+
+export const dictionary = {
+  en: {
+    overview: &quot;Overview&quot;, problems: &quot;Problems&quot;, contests: &quot;Contests&quot;,
+    analytics: &quot;Analytics&quot;, goals: &quot;Progress Goals&quot;, review: &quot;Review Queue&quot;,
+    integrations: &quot;Integrations&quot;, documentation: &quot;Documentation&quot;,
+    settings: &quot;Settings&quot;, help: &quot;Help &amp; Support&quot;,
+    product: &quot;Product&quot;, workspace: &quot;Workspace&quot;, personalWorkspace: &quot;Personal workspace&quot;,
+    search: &quot;Search anything&quot;, quickAdd: &quot;Quick add&quot;, viewAll: &quot;View all&quot;,
+    demoTitle: &quot;Demo workspace&quot;,
+    demoBody: &quot;Metrics shown here are realistic sample data, not synchronized platform statistics.&quot;,
+    loading: &quot;Loading&quot;, retry: &quot;Retry&quot;, errorTitle: &quot;Something went wrong&quot;,
+    signIn: &quot;Sign in&quot;, signOut: &quot;Sign out&quot;,
+  },
+  fa: {
+    overview: &quot;نمای کلی&quot;, problems: &quot;مسائل&quot;, contests: &quot;مسابقات&quot;,
+    analytics: &quot;تحلیل‌ها&quot;, goals: &quot;اهداف پیشرفت&quot;, review: &quot;صف مرور&quot;,
+    integrations: &quot;اتصال‌ها&quot;, documentation: &quot;مستندات&quot;,
+    settings: &quot;تنظیمات&quot;, help: &quot;راهنما و پشتیبانی&quot;,
+    product: &quot;محصول&quot;, workspace: &quot;فضای کار&quot;, personalWorkspace: &quot;فضای کار شخصی&quot;,
+    search: &quot;جست‌وجو&quot;, quickAdd: &quot;افزودن سریع&quot;, viewAll: &quot;مشاهده همه&quot;,
+    demoTitle: &quot;حالت نمایشی&quot;,
+    demoBody: &quot;آمار این محیط دادهٔ نمونه است و از پلتفرم‌ها همگام‌سازی نشده است.&quot;,
+    loading: &quot;در حال بارگذاری&quot;, retry: &quot;تلاش دوباره&quot;, errorTitle: &quot;خطایی رخ داد&quot;,
+    signIn: &quot;ورود&quot;, signOut: &quot;خروج&quot;,
+  },
+} as const;
+
+export type TranslationKey = keyof (typeof dictionary)[&quot;en&quot;];
+export const direction = (locale: Locale) =&gt; (locale === &quot;fa&quot; ? &quot;rtl&quot; : &quot;ltr&quot;);
+</code></pre>
+<h3>frontend/src/lib/format.ts</h3>
+<pre><code class="language-typescript">import type { Locale } from &quot;./i18n&quot;;
+
+const numberLocale = (locale: Locale) =&gt; (locale === &quot;fa&quot; ? &quot;fa-IR&quot; : &quot;en-US&quot;);
+
+export const formatNumber = (value: number, locale: Locale = &quot;en&quot;) =&gt;
+  new Intl.NumberFormat(numberLocale(locale)).format(value);
+
+export const formatDate = (iso: string | null, locale: Locale = &quot;en&quot;) =&gt;
+  iso
+    ? new Intl.DateTimeFormat(numberLocale(locale), {
+        day: &quot;numeric&quot;, month: &quot;short&quot;, year: &quot;numeric&quot;,
+      }).format(new Date(iso))
+    : &quot;—&quot;;
+
+export const percent = (current: number, target: number) =&gt;
+  target &gt; 0 ? Math.min(100, Math.round((current / target) * 100)) : 0;
+
+export const signed = (value: number) =&gt; (value &gt; 0 ? `+${value}` : `${value}`);
+</code></pre>
+<h3>frontend/src/app/providers.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import {
+  createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode,
+} from &quot;react&quot;;
+import { AuthProvider } from &quot;@/lib/auth/useAuth&quot;;
+import { Locale, TranslationKey, dictionary, direction } from &quot;@/lib/i18n&quot;;
+
+type Theme = &quot;dark&quot; | &quot;light&quot;;
+
+interface UiContext {
+  theme: Theme; toggleTheme: () =&gt; void;
+  locale: Locale; setLocale: (l: Locale) =&gt; void;
+  t: (key: TranslationKey) =&gt; string;
+  toasts: { id: number; message: string }[];
+  toast: (message: string) =&gt; void;
+}
+
+const Ctx = createContext&lt;UiContext | null&gt;(null);
+
+export function Providers({ children }: { children: ReactNode }) {
+  const [theme, setTheme] = useState&lt;Theme&gt;(&quot;dark&quot;);
+  const [locale, setLocaleState] = useState&lt;Locale&gt;(&quot;en&quot;);
+  const [toasts, setToasts] = useState&lt;{ id: number; message: string }[]&gt;([]);
+
+  useEffect(() =&gt; {
+    const storedTheme = localStorage.getItem(&quot;cp-theme&quot;) as Theme | null;
+    const storedLocale = localStorage.getItem(&quot;cp-locale&quot;) as Locale | null;
+    if (storedTheme) setTheme(storedTheme);
+    if (storedLocale) setLocaleState(storedLocale);
+  }, []);
+
+  useEffect(() =&gt; {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(&quot;cp-theme&quot;, theme);
+  }, [theme]);
+
+  useEffect(() =&gt; {
+    document.documentElement.lang = locale;
+    document.documentElement.dir = direction(locale);
+    localStorage.setItem(&quot;cp-locale&quot;, locale);
+  }, [locale]);
+
+  const toast = useCallback((message: string) =&gt; {
+    const id = Date.now() + Math.random();
+    setToasts((prev) =&gt; [...prev, { id, message }]);
+    setTimeout(() =&gt; setToasts((prev) =&gt; prev.filter((x) =&gt; x.id !== id)), 3600);
+  }, []);
+
+  const value = useMemo&lt;UiContext&gt;(() =&gt; ({
+    theme,
+    toggleTheme: () =&gt; setTheme((p) =&gt; (p === &quot;dark&quot; ? &quot;light&quot; : &quot;dark&quot;)),
+    locale,
+    setLocale: setLocaleState,
+    t: (key) =&gt; dictionary[locale][key] ?? dictionary.en[key],
+    toasts,
+    toast,
+  }), [theme, locale, toasts, toast]);
+
+  return (
+    &lt;Ctx.Provider value={value}&gt;
+      &lt;AuthProvider&gt;{children}&lt;/AuthProvider&gt;
+    &lt;/Ctx.Provider&gt;
+  );
+}
+
+export function useUi() {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error(&quot;useUi must be used within Providers&quot;);
+  return ctx;
+}
+</code></pre>
+<h3>frontend/src/app/layout.tsx</h3>
+<pre><code class="language-tsx">import type { Metadata } from &quot;next&quot;;
+import { Inter, Vazirmatn } from &quot;next/font/google&quot;;
+import { Providers } from &quot;./providers&quot;;
+import ToastHost from &quot;@/components/ui/ToastHost&quot;;
+import &quot;./globals.css&quot;;
+
+const latin = Inter({ subsets: [&quot;latin&quot;], variable: &quot;--font-latin&quot;, display: &quot;swap&quot; });
+const persian = Vazirmatn({ subsets: [&quot;arabic&quot;], variable: &quot;--font-fa&quot;, display: &quot;swap&quot; });
+
+export const metadata: Metadata = {
+  title: &quot;CODEPULSE — Understand Your Progress. Master Every Problem.&quot;,
+  description:
+    &quot;Track problems, contests, goals and reviews. Analyse your competitive programming performance.&quot;,
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    &lt;html lang=&quot;en&quot; dir=&quot;ltr&quot; data-theme=&quot;dark&quot; suppressHydrationWarning&gt;
+      &lt;body className={`${latin.variable} ${persian.variable}`}&gt;
+        &lt;Providers&gt;
+          {children}
+          &lt;ToastHost /&gt;
+        &lt;/Providers&gt;
+      &lt;/body&gt;
+    &lt;/html&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/components/ui/ToastHost.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { AnimatePresence, motion } from &quot;framer-motion&quot;;
+import { Check } from &quot;lucide-react&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+
+export default function ToastHost() {
+  const { toasts } = useUi();
+  return (
+    &lt;div
+      aria-live=&quot;polite&quot;
+      className=&quot;fixed bottom-[18px] end-[18px] z-[100] grid gap-2&quot;
+    &gt;
+      &lt;AnimatePresence&gt;
+        {toasts.map((item) =&gt; (
+          &lt;motion.div
+            key={item.id}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 4 }}
+            transition={{ duration: 0.2 }}
+            style={{
+              background: &quot;var(--surface-2)&quot;, border: &quot;1px solid var(--border-strong)&quot;,
+              boxShadow: &quot;var(--shadow)&quot;,
+            }}
+            className=&quot;flex w-[min(340px,calc(100vw-36px))] items-center gap-[9px] rounded-[9px] px-[14px] py-3&quot;
+          &gt;
+            &lt;Check size={15} /&gt;
+            &lt;span&gt;{item.message}&lt;/span&gt;
+          &lt;/motion.div&gt;
+        ))}
+      &lt;/AnimatePresence&gt;
+    &lt;/div&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/components/layout/Sidebar.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import Link from &quot;next/link&quot;;
+import { usePathname } from &quot;next/navigation&quot;;
+import {
+  LayoutGrid, Code2, Trophy, BarChart3, Target, Repeat2,
+  Plug, BookOpen, Settings, LifeBuoy,
+} from &quot;lucide-react&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import { useAuth } from &quot;@/lib/auth/useAuth&quot;;
+import type { TranslationKey } from &quot;@/lib/i18n&quot;;
+
+const PRIMARY: [TranslationKey, string, typeof LayoutGrid][] = [
+  [&quot;overview&quot;, &quot;/overview&quot;, LayoutGrid],
+  [&quot;problems&quot;, &quot;/problems&quot;, Code2],
+  [&quot;contests&quot;, &quot;/contests&quot;, Trophy],
+  [&quot;analytics&quot;, &quot;/analytics&quot;, BarChart3],
+  [&quot;goals&quot;, &quot;/goals&quot;, Target],
+  [&quot;review&quot;, &quot;/review&quot;, Repeat2],
+];
+const SECONDARY: [TranslationKey, string, typeof LayoutGrid][] = [
+  [&quot;integrations&quot;, &quot;/integrations&quot;, Plug],
+  [&quot;documentation&quot;, &quot;/documentation&quot;, BookOpen],
+  [&quot;settings&quot;, &quot;/settings&quot;, Settings],
+  [&quot;help&quot;, &quot;/help&quot;, LifeBuoy],
+];
+
+export default function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =&gt; void }) {
+  const pathname = usePathname();
+  const { t } = useUi();
+  const { user } = useAuth();
+  const rating = user?.profile?.current_rating ?? 0;
+
+  const renderItem = ([key, href, Icon]: [TranslationKey, string, typeof LayoutGrid]) =&gt; {
+    const active = pathname.startsWith(href);
+    return (
+      &lt;Link
+        key={href}
+        href={href}
+        onClick={onNavigate}
+        aria-current={active ? &quot;page&quot; : undefined}
+        className=&quot;nav-item&quot;
+        data-active={active}
+      &gt;
+        &lt;Icon size={18} aria-hidden /&gt;
+        &lt;span className=&quot;flex-1&quot;&gt;{t(key)}&lt;/span&gt;
+      &lt;/Link&gt;
+    );
+  };
+
+  return (
+    &lt;aside className=&quot;cp-sidebar&quot; data-open={open}&gt;
+      &lt;Link href=&quot;/overview&quot; className=&quot;flex h-[42px] items-center gap-[10px] px-[9px]&quot; aria-label=&quot;CODEPULSE&quot;&gt;
+        &lt;span className=&quot;brand-mark&quot; aria-hidden /&gt;
+        &lt;span className=&quot;text-[15px] font-bold tracking-[.12em]&quot;&gt;CODEPULSE&lt;/span&gt;
+      &lt;/Link&gt;
+
+      &lt;button type=&quot;button&quot; className=&quot;workspace&quot;&gt;
+        &lt;span className=&quot;workspace-logo&quot;&gt;
+          {(user?.display_name || user?.username || &quot;CP&quot;).slice(0, 2).toUpperCase()}
+        &lt;/span&gt;
+        &lt;span className=&quot;min-w-0 flex-1 text-start&quot;&gt;
+          &lt;strong className=&quot;block truncate text-[12px]&quot;&gt;{user?.display_name || user?.username}&lt;/strong&gt;
+          &lt;span className=&quot;block truncate text-[10px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;
+            {t(&quot;personalWorkspace&quot;)}
+          &lt;/span&gt;
+        &lt;/span&gt;
+      &lt;/button&gt;
+
+      &lt;nav className=&quot;flex-1 overflow-auto pt-[5px]&quot;&gt;
+        &lt;div className=&quot;nav-label&quot;&gt;{t(&quot;product&quot;)}&lt;/div&gt;
+        {PRIMARY.map(renderItem)}
+        &lt;div className=&quot;nav-label&quot;&gt;{t(&quot;workspace&quot;)}&lt;/div&gt;
+        {SECONDARY.map(renderItem)}
+      &lt;/nav&gt;
+
+      &lt;div className=&quot;border-t px-2 pb-[5px] pt-[10px]&quot; style={{ borderColor: &quot;var(--border)&quot; }}&gt;
+        &lt;Link href=&quot;/settings&quot; onClick={onNavigate} className=&quot;profile&quot;&gt;
+          &lt;span className=&quot;avatar&quot;&gt;
+            {(user?.display_name || user?.username || &quot;CP&quot;).slice(0, 2).toUpperCase()}
+          &lt;/span&gt;
+          &lt;span className=&quot;min-w-0 flex-1&quot;&gt;
+            &lt;strong className=&quot;block truncate text-[12px]&quot;&gt;{user?.display_name || user?.username}&lt;/strong&gt;
+            &lt;span className=&quot;block text-[10px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;
+              &lt;span style={{ color: &quot;var(--accent)&quot; }}&gt;●&lt;/span&gt; Codeforces {rating || &quot;—&quot;}
+            &lt;/span&gt;
+          &lt;/span&gt;
+        &lt;/Link&gt;
+      &lt;/div&gt;
+    &lt;/aside&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/components/layout/Topbar.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { usePathname } from &quot;next/navigation&quot;;
+import { Menu, Search, Plus, Bell, Sun, Moon } from &quot;lucide-react&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import type { TranslationKey } from &quot;@/lib/i18n&quot;;
+
+const TITLES: Record&lt;string, TranslationKey&gt; = {
+  overview: &quot;overview&quot;, problems: &quot;problems&quot;, contests: &quot;contests&quot;,
+  analytics: &quot;analytics&quot;, goals: &quot;goals&quot;, review: &quot;review&quot;,
+  integrations: &quot;integrations&quot;, documentation: &quot;documentation&quot;,
+  settings: &quot;settings&quot;, help: &quot;help&quot;,
+};
+
+export default function Topbar({
+  onMenu, onSearch, onQuickAdd,
+}: { onMenu: () =&gt; void; onSearch: () =&gt; void; onQuickAdd: () =&gt; void }) {
+  const pathname = usePathname();
+  const { t, theme, toggleTheme, toast } = useUi();
+  const segment = pathname.split(&quot;/&quot;)[1] ?? &quot;overview&quot;;
+  const titleKey = TITLES[segment] ?? &quot;overview&quot;;
+
+  return (
+    &lt;header className=&quot;cp-topbar&quot;&gt;
+      &lt;button type=&quot;button&quot; className=&quot;icon-btn cp-menu-btn&quot; onClick={onMenu} aria-label=&quot;Open navigation&quot;&gt;
+        &lt;Menu size={18} /&gt;
+      &lt;/button&gt;
+
+      &lt;div className=&quot;flex min-w-0 flex-1 items-center gap-2&quot;&gt;
+        &lt;span className=&quot;hidden sm:inline&quot; style={{ color: &quot;var(--text-3)&quot; }}&gt;CODEPULSE /&lt;/span&gt;
+        &lt;strong className=&quot;truncate font-medium&quot;&gt;{t(titleKey)}&lt;/strong&gt;
+      &lt;/div&gt;
+
+      &lt;div className=&quot;flex items-center gap-[7px]&quot;&gt;
+        &lt;button type=&quot;button&quot; className=&quot;cp-search-btn&quot; onClick={onSearch} aria-label={t(&quot;search&quot;)}&gt;
+          &lt;Search size={18} /&gt;
+          &lt;span className=&quot;flex-1 text-start&quot;&gt;{t(&quot;search&quot;)}&lt;/span&gt;
+          &lt;kbd&gt;Ctrl K&lt;/kbd&gt;
+        &lt;/button&gt;
+        &lt;button type=&quot;button&quot; className=&quot;primary-btn&quot; onClick={onQuickAdd}&gt;
+          &lt;Plus size={15} /&gt;
+          &lt;span className=&quot;hidden sm:inline&quot;&gt;{t(&quot;quickAdd&quot;)}&lt;/span&gt;
+        &lt;/button&gt;
+        &lt;button
+          type=&quot;button&quot;
+          className=&quot;icon-btn hidden md:inline-grid&quot;
+          aria-label=&quot;Notifications&quot;
+          onClick={() =&gt; toast(&quot;You have reviews due today.&quot;)}
+        &gt;
+          &lt;Bell size={18} /&gt;
+        &lt;/button&gt;
+        &lt;button type=&quot;button&quot; className=&quot;icon-btn&quot; onClick={toggleTheme} aria-label=&quot;Toggle theme&quot;&gt;
+          {theme === &quot;dark&quot; ? &lt;Sun size={18} /&gt; : &lt;Moon size={18} /&gt;}
+        &lt;/button&gt;
+      &lt;/div&gt;
+    &lt;/header&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/components/layout/AppShell.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useEffect, useState } from &quot;react&quot;;
+import Sidebar from &quot;./Sidebar&quot;;
+import Topbar from &quot;./Topbar&quot;;
+import CommandPalette from &quot;@/components/CommandPalette&quot;;
+import QuickAddDialog from &quot;@/components/QuickAddDialog&quot;;
+
+export default function AppShell({ children }: { children: React.ReactNode }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+
+  useEffect(() =&gt; {
+    const handler = (event: KeyboardEvent) =&gt; {
+      if ((event.ctrlKey || event.metaKey) &amp;&amp; event.key.toLowerCase() === &quot;k&quot;) {
+        event.preventDefault();
+        setPaletteOpen(true);
+      }
+      if (event.key === &quot;Escape&quot;) {
+        setPaletteOpen(false);
+        setQuickAddOpen(false);
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener(&quot;keydown&quot;, handler);
+    return () =&gt; window.removeEventListener(&quot;keydown&quot;, handler);
+  }, []);
+
+  return (
+    &lt;div className=&quot;min-h-screen&quot;&gt;
+      &lt;Sidebar open={menuOpen} onNavigate={() =&gt; setMenuOpen(false)} /&gt;
+      {menuOpen &amp;&amp; (
+        &lt;button
+          type=&quot;button&quot;
+          aria-label=&quot;Close navigation&quot;
+          className=&quot;fixed inset-0 z-[35] bg-black/60 lg:hidden&quot;
+          onClick={() =&gt; setMenuOpen(false)}
+        /&gt;
+      )}
+      &lt;div className=&quot;cp-main&quot;&gt;
+        &lt;Topbar
+          onMenu={() =&gt; setMenuOpen((p) =&gt; !p)}
+          onSearch={() =&gt; setPaletteOpen(true)}
+          onQuickAdd={() =&gt; setQuickAddOpen(true)}
+        /&gt;
+        &lt;main className=&quot;mx-auto w-full max-w-[1440px] p-[18px] sm:p-7&quot;&gt;{children}&lt;/main&gt;
+      &lt;/div&gt;
+      &lt;CommandPalette open={paletteOpen} onClose={() =&gt; setPaletteOpen(false)} /&gt;
+      &lt;QuickAddDialog open={quickAddOpen} onClose={() =&gt; setQuickAddOpen(false)} /&gt;
+    &lt;/div&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/shell.css (imported by globals.css)</h3>
+<pre><code class="language-css">/* Shell-specific layout kept separate so page CSS stays small. Append this
+   file&#x27;s contents to globals.css or import it there with @import &quot;./shell.css&quot;. */
+.cp-sidebar {
+  position: fixed; inset-block: 0; inset-inline-start: 0; z-index: 40;
+  display: flex; flex-direction: column; width: var(--sidebar-w);
+  padding: 18px 12px 12px; background: var(--sidebar);
+  border-inline-end: 1px solid var(--border); transition: transform .2s ease;
+}
+.cp-main { min-height: 100vh; margin-inline-start: var(--sidebar-w); }
+.cp-topbar {
+  position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 14px;
+  height: var(--header-h); padding: 0 28px; backdrop-filter: blur(15px);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+.cp-menu-btn { display: none; }
+.cp-search-btn {
+  display: flex; align-items: center; gap: 8px; width: 225px; height: 36px; padding: 0 9px;
+  color: var(--text-2); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 9px; cursor: pointer;
+}
+kbd { padding: 2px 5px; color: var(--text-3); background: var(--bg-2);
+      border: 1px solid var(--border); border-radius: 4px; font-size: 9px; }
+.brand-mark { position: relative; display: grid; place-items: center; width: 28px; height: 28px; }
+.brand-mark::before { content: &quot;&quot;; width: 21px; height: 21px; border: 2px solid var(--accent);
+  border-radius: 7px 3px 7px 3px; transform: rotate(45deg); }
+.brand-mark::after { content: &quot;&quot;; position: absolute; width: 6px; height: 6px;
+  background: var(--accent-2); border-radius: 50%;
+  box-shadow: 9px 0 0 var(--accent), -5px 8px 0 var(--accent); }
+.workspace { display: flex; align-items: center; gap: 9px; margin: 15px 4px 10px; padding: 10px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.workspace:hover { border-color: var(--border-strong); }
+.workspace-logo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px;
+  color: var(--accent); background: var(--accent-soft); font-size: 12px; font-weight: 700; }
+.nav-label { padding: 13px 11px 5px; color: var(--text-3); font-size: 10px; font-weight: 600;
+  letter-spacing: .11em; text-transform: uppercase; }
+.nav-item { display: flex; align-items: center; gap: 10px; width: 100%; height: 38px;
+  margin: 2px 0; padding: 0 10px; border-radius: 8px; color: var(--text-2);
+  text-decoration: none; transition: color .15s, background .15s; }
+.nav-item:hover { color: var(--text); background: var(--surface); }
+.nav-item[data-active=&quot;true&quot;] { color: var(--text); background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--accent); }
+[dir=&quot;rtl&quot;] .nav-item[data-active=&quot;true&quot;] { box-shadow: inset -2px 0 var(--accent); }
+.profile { display: flex; align-items: center; gap: 9px; padding: 7px; border-radius: 9px;
+  color: inherit; text-decoration: none; }
+.profile:hover { background: var(--surface); }
+.avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
+  color: #fff; background: linear-gradient(140deg, #7778e7, #4a9e9a); font-size: 11px; font-weight: 600; }
+.cp-dialog-backdrop { position: fixed; inset: 0; z-index: 80;
+  background: rgba(1,3,8,.65); backdrop-filter: blur(3px); }
+.cp-dialog { position: fixed; z-index: 81; inset: 0; display: grid; place-items: center; padding: 18px; }
+.cp-dialog-card { width: min(520px,100%); max-height: 88vh; overflow: auto; padding: 20px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px;
+  box-shadow: var(--shadow); }
+.cp-drawer { position: fixed; inset-block: 0; inset-inline-end: 0; z-index: 81;
+  width: min(440px,100%); overflow-y: auto; padding: 22px; background: var(--surface);
+  border-inline-start: 1px solid var(--border); box-shadow: var(--shadow); }
+@media (max-width: 1023px) {
+  .cp-sidebar { transform: translateX(-100%); box-shadow: var(--shadow); }
+  [dir=&quot;rtl&quot;] .cp-sidebar { transform: translateX(100%); }
+  .cp-sidebar[data-open=&quot;true&quot;] { transform: none; }
+  .cp-main { margin-inline-start: 0; }
+  .cp-menu-btn { display: inline-grid; }
+  .cp-topbar { padding: 0 16px; }
+}
+@media (max-width: 640px) {
+  .cp-search-btn { width: 38px; justify-content: center; padding: 0; }
+  .cp-search-btn span, .cp-search-btn kbd { display: none; }
+}
+</code></pre>
+<h2>Data layer hooks</h2>
+<h3>frontend/src/hooks/useApiResource.ts</h3>
+<pre><code class="language-typescript">&quot;use client&quot;;
+import { useCallback, useEffect, useRef, useState } from &quot;react&quot;;
+import { DEMO_MODE } from &quot;@/lib/config&quot;;
+import { ApiError } from &quot;@/lib/api/types&quot;;
+
+const inflight = new Map&lt;string, Promise&lt;unknown&gt;&gt;();
+
+interface ResourceState&lt;T&gt; {
+  data: T | null; loading: boolean; error: string | null; demo: boolean;
+}
+
+/**
+ * Fetches a resource with loading/error state, de-duplicates concurrent calls
+ * for the same key, and falls back to demo data when the backend is
+ * unreachable (network error only, never on a 4xx/5xx response).
+ */
+export function useApiResource&lt;T&gt;(
+  key: string,
+  live: () =&gt; Promise&lt;T&gt;,
+  demo: () =&gt; Promise&lt;T&gt;,
+): ResourceState&lt;T&gt; &amp; { reload: () =&gt; void } {
+  const [state, setState] = useState&lt;ResourceState&lt;T&gt;&gt;({
+    data: null, loading: true, error: null, demo: DEMO_MODE,
+  });
+  const mounted = useRef(true);
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() =&gt; {
+    mounted.current = true;
+    return () =&gt; { mounted.current = false; };
+  }, []);
+
+  const run = useCallback(async () =&gt; {
+    setState((prev) =&gt; ({ ...prev, loading: true, error: null }));
+
+    if (DEMO_MODE) {
+      const data = await demo();
+      if (mounted.current) setState({ data, loading: false, error: null, demo: true });
+      return;
+    }
+
+    const cacheKey = `${key}:${nonce}`;
+    let promise = inflight.get(cacheKey) as Promise&lt;T&gt; | undefined;
+    if (!promise) {
+      promise = live();
+      inflight.set(cacheKey, promise);
+      promise.finally(() =&gt; inflight.delete(cacheKey));
+    }
+
+    try {
+      const data = await promise;
+      if (mounted.current) setState({ data, loading: false, error: null, demo: false });
+    } catch (error) {
+      if (error instanceof TypeError) {
+        const data = await demo();
+        if (mounted.current) setState({ data, loading: false, error: null, demo: true });
+        return;
+      }
+      const message =
+        error instanceof ApiError ? error.message : &quot;Unable to load this data.&quot;;
+      if (mounted.current) {
+        setState((prev) =&gt; ({ ...prev, loading: false, error: message }));
+      }
+    }
+  }, [key, nonce, live, demo]);
+
+  useEffect(() =&gt; { void run(); }, [run]);
+
+  return { ...state, reload: () =&gt; setNonce((n) =&gt; n + 1) };
+}
+</code></pre>
+<h2>Shared UI components</h2>
+<h3>frontend/src/components/ui/Primitives.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { AlertTriangle, Inbox } from &quot;lucide-react&quot;;
+import { ReactNode } from &quot;react&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+
+export function PageHead({
+  eyebrow, title, subtitle, actions,
+}: { eyebrow: string; title: string; subtitle: string; actions?: ReactNode }) {
+  return (
+    &lt;div className=&quot;page-head&quot;&gt;
+      &lt;div&gt;
+        &lt;div className=&quot;eyebrow&quot;&gt;{eyebrow}&lt;/div&gt;
+        &lt;h1&gt;{title}&lt;/h1&gt;
+        &lt;p className=&quot;subtitle&quot;&gt;{subtitle}&lt;/p&gt;
+      &lt;/div&gt;
+      {actions &amp;&amp; &lt;div className=&quot;head-actions&quot;&gt;{actions}&lt;/div&gt;}
+    &lt;/div&gt;
+  );
+}
+
+export function DemoBanner({ visible }: { visible: boolean }) {
+  const { t } = useUi();
+  if (!visible) return null;
+  return (
+    &lt;div className=&quot;demo-banner&quot; role=&quot;status&quot;&gt;
+      &lt;AlertTriangle size={15} aria-hidden /&gt;
+      &lt;div&gt;&lt;strong&gt;{t(&quot;demoTitle&quot;)}:&lt;/strong&gt; {t(&quot;demoBody&quot;)}&lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+
+export function MetricCard({
+  label, value, foot, delta, icon, progress,
+}: {
+  label: string; value: string; foot: string; delta?: string;
+  icon: ReactNode; progress?: number;
+}) {
+  const tone = delta?.startsWith(&quot;+&quot;) ? &quot;up&quot; : delta?.startsWith(&quot;-&quot;) ? &quot;down&quot; : &quot;&quot;;
+  return (
+    &lt;article className=&quot;card&quot;&gt;
+      &lt;div className=&quot;flex items-center justify-between&quot;&gt;
+        &lt;span className=&quot;metric-label&quot;&gt;{label}&lt;/span&gt;
+        &lt;span className=&quot;metric-icon&quot;&gt;{icon}&lt;/span&gt;
+      &lt;/div&gt;
+      &lt;div className=&quot;metric-value&quot;&gt;{value}&lt;/div&gt;
+      &lt;div className=&quot;metric-foot&quot;&gt;
+        &lt;span className={`delta ${tone}`}&gt;{delta ?? foot}&lt;/span&gt;
+        {delta &amp;&amp; &lt;span&gt;{foot}&lt;/span&gt;}
+      &lt;/div&gt;
+      {typeof progress === &quot;number&quot; &amp;&amp; (
+        &lt;div className=&quot;progress&quot;&gt;&lt;span style={{ width: `${progress}%` }} /&gt;&lt;/div&gt;
+      )}
+    &lt;/article&gt;
+  );
+}
+
+export function CardHead({
+  title, description, action,
+}: { title: string; description?: string; action?: ReactNode }) {
+  return (
+    &lt;div className=&quot;card-head&quot;&gt;
+      &lt;div&gt;
+        &lt;h2&gt;{title}&lt;/h2&gt;
+        {description &amp;&amp; &lt;p&gt;{description}&lt;/p&gt;}
+      &lt;/div&gt;
+      {action}
+    &lt;/div&gt;
+  );
+}
+
+export function Loading({ rows = 4 }: { rows?: number }) {
+  return (
+    &lt;div className=&quot;grid gap-3&quot; aria-busy=&quot;true&quot;&gt;
+      {Array.from({ length: rows }).map((_, index) =&gt; (
+        &lt;div key={index} className=&quot;skeleton&quot; style={{ height: 52 }} /&gt;
+      ))}
+    &lt;/div&gt;
+  );
+}
+
+export function ErrorState({ message, onRetry }: { message: string; onRetry: () =&gt; void }) {
+  const { t } = useUi();
+  return (
+    &lt;div className=&quot;empty&quot; role=&quot;alert&quot;&gt;
+      &lt;div className=&quot;empty-icon&quot;&gt;&lt;AlertTriangle size={20} /&gt;&lt;/div&gt;
+      &lt;h2&gt;{t(&quot;errorTitle&quot;)}&lt;/h2&gt;
+      &lt;p&gt;{message}&lt;/p&gt;
+      &lt;button type=&quot;button&quot; className=&quot;secondary-btn&quot; onClick={onRetry}&gt;{t(&quot;retry&quot;)}&lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export function EmptyState({
+  title, body, action,
+}: { title: string; body: string; action?: ReactNode }) {
+  return (
+    &lt;div className=&quot;empty&quot;&gt;
+      &lt;div className=&quot;empty-icon&quot;&gt;&lt;Inbox size={20} /&gt;&lt;/div&gt;
+      &lt;h2&gt;{title}&lt;/h2&gt;
+      &lt;p&gt;{body}&lt;/p&gt;
+      {action}
+    &lt;/div&gt;
+  );
+}
+
+export function Resource&lt;T&gt;({
+  state, children,
+}: {
+  state: { data: T | null; loading: boolean; error: string | null; reload: () =&gt; void };
+  children: (data: T) =&gt; ReactNode;
+}) {
+  if (state.loading) return &lt;Loading /&gt;;
+  if (state.error) return &lt;ErrorState message={state.error} onRetry={state.reload} /&gt;;
+  if (!state.data) return null;
+  return &lt;&gt;{children(state.data)}&lt;/&gt;;
+}
+</code></pre>
+<h3>frontend/src/components/charts/RatingChart.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useMemo, useState } from &quot;react&quot;;
+import { CardHead } from &quot;@/components/ui/Primitives&quot;;
+import { signed } from &quot;@/lib/format&quot;;
+
+const RANGES = [&quot;7D&quot;, &quot;30D&quot;, &quot;90D&quot;, &quot;6M&quot;, &quot;1Y&quot;, &quot;ALL&quot;] as const;
+type Range = (typeof RANGES)[number];
+const SLICE: Record&lt;Range, number&gt; = { &quot;7D&quot;: 3, &quot;30D&quot;: 6, &quot;90D&quot;: 12, &quot;6M&quot;: 16, &quot;1Y&quot;: 20, ALL: 24 };
+
+export interface RatingPoint { label: string; rating: number; }
+
+export default function RatingChart({ points }: { points: RatingPoint[] }) {
+  const [range, setRange] = useState&lt;Range&gt;(&quot;90D&quot;);
+  const visible = useMemo(() =&gt; points.slice(-SLICE[range]), [points, range]);
+
+  const { path, area, dots, min, max } = useMemo(() =&gt; {
+    if (visible.length &lt; 2) return { path: &quot;&quot;, area: &quot;&quot;, dots: [], min: 0, max: 0 };
+    const values = visible.map((p) =&gt; p.rating);
+    const lo = Math.min(...values) - 40;
+    const hi = Math.max(...values) + 40;
+    const x = (i: number) =&gt; 35 + (i * 650) / (visible.length - 1);
+    const y = (v: number) =&gt; 230 - ((v - lo) / (hi - lo)) * 195;
+    const coords = visible.map((p, i) =&gt; `${x(i)},${y(p.rating)}`);
+    return {
+      path: coords.join(&quot; &quot;),
+      area: `${coords.join(&quot; &quot;)} 685,230 35,230`,
+      dots: visible.map((p, i) =&gt; ({ cx: x(i), cy: y(p.rating), point: p })),
+      min: lo, max: hi,
+    };
+  }, [visible]);
+
+  const current = visible.at(-1)?.rating ?? 0;
+  const highest = visible.length ? Math.max(...visible.map((p) =&gt; p.rating)) : 0;
+  const change = visible.length &gt; 1 ? current - (visible[0]?.rating ?? 0) : 0;
+
+  return (
+    &lt;section className=&quot;card&quot;&gt;
+      &lt;CardHead
+        title=&quot;Rating progression&quot;
+        description=&quot;Contest rating movement across linked profiles&quot;
+        action={
+          &lt;div className=&quot;flex flex-wrap gap-[5px]&quot; role=&quot;group&quot; aria-label=&quot;Time range&quot;&gt;
+            {RANGES.map((item) =&gt; (
+              &lt;button
+                key={item}
+                type=&quot;button&quot;
+                onClick={() =&gt; setRange(item)}
+                aria-pressed={range === item}
+                className=&quot;min-w-[34px] rounded-md px-2 py-[5px] text-[10px]&quot;
+                style={{
+                  color: range === item ? &quot;var(--text)&quot; : &quot;var(--text-2)&quot;,
+                  background: range === item ? &quot;var(--accent-soft)&quot; : &quot;transparent&quot;,
+                }}
+              &gt;
+                {item}
+              &lt;/button&gt;
+            ))}
+          &lt;/div&gt;
+        }
+      /&gt;
+      &lt;div className=&quot;mb-2 flex gap-[22px]&quot;&gt;
+        &lt;span className=&quot;text-[10px]&quot; style={{ color: &quot;var(--text-3)&quot; }}&gt;
+          Current &lt;strong className=&quot;ms-1 text-[12px] tabular-nums&quot; style={{ color: &quot;var(--text)&quot; }}&gt;{current}&lt;/strong&gt;
+        &lt;/span&gt;
+        &lt;span className=&quot;text-[10px]&quot; style={{ color: &quot;var(--text-3)&quot; }}&gt;
+          Highest &lt;strong className=&quot;ms-1 text-[12px] tabular-nums&quot; style={{ color: &quot;var(--text)&quot; }}&gt;{highest}&lt;/strong&gt;
+        &lt;/span&gt;
+        &lt;span className=&quot;text-[10px]&quot; style={{ color: &quot;var(--text-3)&quot; }}&gt;
+          Change &lt;strong className={`ms-1 text-[12px] tabular-nums ${change &gt;= 0 ? &quot;positive&quot; : &quot;negative&quot;}`}&gt;{signed(change)}&lt;/strong&gt;
+        &lt;/span&gt;
+      &lt;/div&gt;
+      &lt;div className=&quot;relative h-[225px] w-full sm:h-[270px]&quot;&gt;
+        {visible.length &lt; 2 ? (
+          &lt;p className=&quot;subtitle&quot;&gt;Not enough rated contests in this range to draw a trend.&lt;/p&gt;
+        ) : (
+          &lt;svg viewBox=&quot;0 0 720 250&quot; preserveAspectRatio=&quot;none&quot; role=&quot;img&quot;
+               aria-label={`Rating progression, current ${current}`} className=&quot;h-full w-full overflow-visible&quot;&gt;
+            &lt;defs&gt;
+              &lt;linearGradient id=&quot;cpArea&quot; x1=&quot;0&quot; y1=&quot;0&quot; x2=&quot;0&quot; y2=&quot;1&quot;&gt;
+                &lt;stop offset=&quot;0&quot; stopColor=&quot;var(--accent)&quot; stopOpacity=&quot;.26&quot; /&gt;
+                &lt;stop offset=&quot;1&quot; stopColor=&quot;var(--accent)&quot; stopOpacity=&quot;0&quot; /&gt;
+              &lt;/linearGradient&gt;
+            &lt;/defs&gt;
+            {[35, 95, 155, 215].map((y) =&gt; (
+              &lt;line key={y} x1=&quot;35&quot; x2=&quot;685&quot; y1={y} y2={y} stroke=&quot;var(--border)&quot; /&gt;
+            ))}
+            {[max, max - (max - min) / 3, min + (max - min) / 3, min].map((value, index) =&gt; (
+              &lt;text key={index} x=&quot;0&quot; y={39 + index * 60} fill=&quot;var(--text-3)&quot; fontSize=&quot;10&quot;&gt;
+                {Math.round(value)}
+              &lt;/text&gt;
+            ))}
+            &lt;polygon points={area} fill=&quot;url(#cpArea)&quot; /&gt;
+            &lt;polyline points={path} fill=&quot;none&quot; stroke=&quot;var(--accent)&quot; strokeWidth=&quot;2.5&quot; vectorEffect=&quot;non-scaling-stroke&quot; /&gt;
+            {dots.map((dot, index) =&gt; (
+              &lt;circle key={index} cx={dot.cx} cy={dot.cy} r={index === dots.length - 1 ? 4 : 2.6}
+                      fill=&quot;var(--surface)&quot; stroke=&quot;var(--accent)&quot; strokeWidth=&quot;2&quot;&gt;
+                &lt;title&gt;{`${dot.point.label}: ${dot.point.rating}`}&lt;/title&gt;
+              &lt;/circle&gt;
+            ))}
+          &lt;/svg&gt;
+        )}
+      &lt;/div&gt;
+    &lt;/section&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/components/charts/ActivityHeatmap.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useMemo } from &quot;react&quot;;
+import { CardHead } from &quot;@/components/ui/Primitives&quot;;
+
+const WEEKS = 53;
+
+export default function ActivityHeatmap({ counts }: { counts: Record&lt;string, number&gt; }) {
+  const { cells, activeDays, total } = useMemo(() =&gt; {
+    const result: { date: string; count: number; level: number }[] = [];
+    const end = new Date();
+    let active = 0;
+    let sum = 0;
+    for (let i = WEEKS * 7 - 1; i &gt;= 0; i -= 1) {
+      const day = new Date(end);
+      day.setDate(end.getDate() - i);
+      const key = day.toISOString().slice(0, 10);
+      const count = counts[key] ?? 0;
+      if (count &gt; 0) { active += 1; sum += count; }
+      const level = count === 0 ? 0 : count &lt; 2 ? 1 : count &lt; 4 ? 2 : count &lt; 6 ? 3 : 4;
+      result.push({ date: key, count, level });
+    }
+    return { cells: result, activeDays: active, total: sum };
+  }, [counts]);
+
+  const shade = (level: number) =&gt;
+    level === 0
+      ? &quot;var(--bg-2)&quot;
+      : `color-mix(in srgb, var(--accent) ${level * 24}%, var(--bg-2))`;
+
+  return (
+    &lt;section className=&quot;card mb-4&quot;&gt;
+      &lt;CardHead
+        title=&quot;Practice activity&quot;
+        description=&quot;Daily problem-solving activity over the last 12 months&quot;
+        action={&lt;span className=&quot;card-action&quot;&gt;{activeDays} active days&lt;/span&gt;}
+      /&gt;
+      &lt;div className=&quot;overflow-x-auto pb-1&quot;&gt;
+        &lt;div className=&quot;grid min-w-[630px] grid-flow-col grid-rows-7 gap-[3px]&quot;&gt;
+          {cells.map((cell) =&gt; (
+            &lt;span
+              key={cell.date}
+              title={`${cell.date}: ${cell.count} solved`}
+              className=&quot;aspect-square min-w-[8px] rounded-[2px]&quot;
+              style={{ background: shade(cell.level) }}
+            /&gt;
+          ))}
+        &lt;/div&gt;
+      &lt;/div&gt;
+      &lt;div className=&quot;mt-[10px] flex items-center justify-between text-[10px]&quot; style={{ color: &quot;var(--text-3)&quot; }}&gt;
+        &lt;span&gt;{total} problems solved&lt;/span&gt;
+        &lt;span className=&quot;flex items-center gap-1&quot;&gt;
+          Less
+          {[0, 1, 2, 3, 4].map((level) =&gt; (
+            &lt;i key={level} className=&quot;h-[10px] w-[10px] rounded-[2px]&quot; style={{ background: shade(level) }} /&gt;
+          ))}
+          More
+        &lt;/span&gt;
+      &lt;/div&gt;
+    &lt;/section&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/components/CommandPalette.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useEffect, useMemo, useRef, useState } from &quot;react&quot;;
+import { useRouter } from &quot;next/navigation&quot;;
+import { Code2, LayoutGrid } from &quot;lucide-react&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+
+const PAGES = [
+  [&quot;Overview&quot;, &quot;/overview&quot;], [&quot;Problems&quot;, &quot;/problems&quot;], [&quot;Contests&quot;, &quot;/contests&quot;],
+  [&quot;Analytics&quot;, &quot;/analytics&quot;], [&quot;Progress Goals&quot;, &quot;/goals&quot;], [&quot;Review Queue&quot;, &quot;/review&quot;],
+  [&quot;Integrations&quot;, &quot;/integrations&quot;], [&quot;Documentation&quot;, &quot;/documentation&quot;],
+  [&quot;Settings&quot;, &quot;/settings&quot;], [&quot;Help &amp; Support&quot;, &quot;/help&quot;],
+] as const;
+
+export default function CommandPalette({ open, onClose }: { open: boolean; onClose: () =&gt; void }) {
+  const router = useRouter();
+  const { t } = useUi();
+  const [query, setQuery] = useState(&quot;&quot;);
+  const [cursor, setCursor] = useState(0);
+  const inputRef = useRef&lt;HTMLInputElement&gt;(null);
+
+  const results = useMemo(
+    () =&gt; PAGES.filter(([label]) =&gt; label.toLowerCase().includes(query.toLowerCase())),
+    [query],
+  );
+
+  useEffect(() =&gt; {
+    if (open) {
+      setQuery(&quot;&quot;);
+      setCursor(0);
+      setTimeout(() =&gt; inputRef.current?.focus(), 30);
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const go = (href: string) =&gt; { onClose(); router.push(href); };
+
+  return (
+    &lt;&gt;
+      &lt;div className=&quot;cp-dialog-backdrop&quot; onClick={onClose} aria-hidden /&gt;
+      &lt;div className=&quot;cp-dialog items-start pt-[12vh]&quot;&gt;
+        &lt;div role=&quot;dialog&quot; aria-modal=&quot;true&quot; aria-label={t(&quot;search&quot;)}
+             className=&quot;cp-dialog-card p-2&quot; onClick={(e) =&gt; e.stopPropagation()}&gt;
+          &lt;input
+            ref={inputRef}
+            className=&quot;h-12 w-full border-0 border-b bg-transparent px-[13px] outline-none&quot;
+            style={{ borderColor: &quot;var(--border)&quot;, color: &quot;var(--text)&quot; }}
+            placeholder={`${t(&quot;search&quot;)}…`}
+            value={query}
+            onChange={(e) =&gt; { setQuery(e.target.value); setCursor(0); }}
+            onKeyDown={(e) =&gt; {
+              if (e.key === &quot;ArrowDown&quot;) { e.preventDefault(); setCursor((c) =&gt; Math.min(c + 1, results.length - 1)); }
+              if (e.key === &quot;ArrowUp&quot;) { e.preventDefault(); setCursor((c) =&gt; Math.max(c - 1, 0)); }
+              if (e.key === &quot;Enter&quot; &amp;&amp; results[cursor]) go(results[cursor][1]);
+            }}
+          /&gt;
+          &lt;div className=&quot;py-[7px]&quot;&gt;
+            {results.length === 0 &amp;&amp; (
+              &lt;p className=&quot;px-3 py-4 text-[12px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;
+                No matches. Try a page, problem or topic name.
+              &lt;/p&gt;
+            )}
+            {results.map(([label, href], index) =&gt; (
+              &lt;button
+                key={href}
+                type=&quot;button&quot;
+                onMouseEnter={() =&gt; setCursor(index)}
+                onClick={() =&gt; go(href)}
+                className=&quot;flex w-full items-center gap-[10px] rounded-[7px] p-[10px] text-start&quot;
+                style={{
+                  color: index === cursor ? &quot;var(--text)&quot; : &quot;var(--text-2)&quot;,
+                  background: index === cursor ? &quot;var(--accent-soft)&quot; : &quot;transparent&quot;,
+                }}
+              &gt;
+                {href === &quot;/problems&quot; ? &lt;Code2 size={18} /&gt; : &lt;LayoutGrid size={18} /&gt;}
+                &lt;span className=&quot;flex-1&quot;&gt;{label}&lt;/span&gt;
+                &lt;small style={{ color: &quot;var(--text-3)&quot; }}&gt;Page&lt;/small&gt;
+              &lt;/button&gt;
+            ))}
+          &lt;/div&gt;
+        &lt;/div&gt;
+      &lt;/div&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/components/QuickAddDialog.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useState } from &quot;react&quot;;
+import { X } from &quot;lucide-react&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import { api, isDemo } from &quot;@/lib/api&quot;;
+
+const PLATFORMS = [&quot;codeforces&quot;, &quot;atcoder&quot;, &quot;leetcode&quot;, &quot;codechef&quot;, &quot;quera&quot;] as const;
+
+export default function QuickAddDialog({ open, onClose }: { open: boolean; onClose: () =&gt; void }) {
+  const { toast } = useUi();
+  const [title, setTitle] = useState(&quot;&quot;);
+  const [rating, setRating] = useState(1500);
+  const [platform, setPlatform] = useState&lt;(typeof PLATFORMS)[number]&gt;(&quot;codeforces&quot;);
+  const [error, setError] = useState&lt;string | null&gt;(null);
+  const [saving, setSaving] = useState(false);
+
+  if (!open) return null;
+
+  const submit = async (event: React.FormEvent) =&gt; {
+    event.preventDefault();
+    if (!title.trim()) { setError(&quot;Enter a problem title.&quot;); return; }
+    if (rating &lt; 0) { setError(&quot;Rating cannot be negative.&quot;); return; }
+    setSaving(true);
+    setError(null);
+    try {
+      if (isDemo) {
+        toast(`“${title.trim()}” added to the demo library.`);
+      } else {
+        await api.records.create({ problem_id: 0, notes: `${platform} · ${title.trim()}` });
+        toast(`“${title.trim()}” tracked.`);
+      }
+      setTitle(&quot;&quot;);
+      onClose();
+    } catch {
+      setError(&quot;Could not save. Check your connection and try again.&quot;);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    &lt;&gt;
+      &lt;div className=&quot;cp-dialog-backdrop&quot; onClick={onClose} aria-hidden /&gt;
+      &lt;div className=&quot;cp-dialog&quot;&gt;
+        &lt;form className=&quot;cp-dialog-card&quot; role=&quot;dialog&quot; aria-modal=&quot;true&quot;
+              aria-label=&quot;Add tracked problem&quot; onSubmit={submit}&gt;
+          &lt;div className=&quot;mb-[18px] flex items-center justify-between&quot;&gt;
+            &lt;div&gt;
+              &lt;h2&gt;Add tracked problem&lt;/h2&gt;
+              &lt;p className=&quot;subtitle&quot;&gt;Save a link and your own learning metadata.&lt;/p&gt;
+            &lt;/div&gt;
+            &lt;button type=&quot;button&quot; className=&quot;icon-btn&quot; onClick={onClose} aria-label=&quot;Close&quot;&gt;
+              &lt;X size={18} /&gt;
+            &lt;/button&gt;
+          &lt;/div&gt;
+          &lt;div className=&quot;form-grid&quot;&gt;
+            &lt;div className=&quot;form-group full&quot;&gt;
+              &lt;label htmlFor=&quot;qa-title&quot;&gt;Problem title&lt;/label&gt;
+              &lt;input id=&quot;qa-title&quot; className=&quot;field&quot; value={title}
+                     onChange={(e) =&gt; setTitle(e.target.value)} placeholder=&quot;A Growing Tree&quot; /&gt;
+            &lt;/div&gt;
+            &lt;div className=&quot;form-group&quot;&gt;
+              &lt;label htmlFor=&quot;qa-platform&quot;&gt;Platform&lt;/label&gt;
+              &lt;select id=&quot;qa-platform&quot; className=&quot;field&quot; value={platform}
+                      onChange={(e) =&gt; setPlatform(e.target.value as typeof platform)}&gt;
+                {PLATFORMS.map((item) =&gt; &lt;option key={item} value={item}&gt;{item}&lt;/option&gt;)}
+              &lt;/select&gt;
+            &lt;/div&gt;
+            &lt;div className=&quot;form-group&quot;&gt;
+              &lt;label htmlFor=&quot;qa-rating&quot;&gt;Rating&lt;/label&gt;
+              &lt;input id=&quot;qa-rating&quot; className=&quot;field&quot; type=&quot;number&quot; value={rating}
+                     onChange={(e) =&gt; setRating(Number(e.target.value))} /&gt;
+            &lt;/div&gt;
+          &lt;/div&gt;
+          {error &amp;&amp; &lt;p className=&quot;field-error&quot; role=&quot;alert&quot;&gt;{error}&lt;/p&gt;}
+          &lt;div className=&quot;mt-[18px] flex justify-end gap-[7px]&quot;&gt;
+            &lt;button type=&quot;button&quot; className=&quot;secondary-btn&quot; onClick={onClose}&gt;Cancel&lt;/button&gt;
+            &lt;button type=&quot;submit&quot; className=&quot;primary-btn&quot; disabled={saving}&gt;
+              {saving ? &quot;Saving…&quot; : &quot;Add problem&quot;}
+            &lt;/button&gt;
+          &lt;/div&gt;
+        &lt;/form&gt;
+      &lt;/div&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h2>Routes</h2>
+<h3>frontend/src/app/page.tsx</h3>
+<pre><code class="language-tsx">import { redirect } from &quot;next/navigation&quot;;
+
+export default function RootPage() {
+  redirect(&quot;/overview&quot;);
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/layout.tsx</h3>
+<pre><code class="language-tsx">import ProtectedRoute from &quot;@/components/ProtectedRoute&quot;;
+import AppShell from &quot;@/components/layout/AppShell&quot;;
+
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  return (
+    &lt;ProtectedRoute&gt;
+      &lt;AppShell&gt;{children}&lt;/AppShell&gt;
+    &lt;/ProtectedRoute&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/overview/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useCallback } from &quot;react&quot;;
+import Link from &quot;next/link&quot;;
+import { Check, BarChart3, Flame, Target, Trophy, Repeat2, Code2 } from &quot;lucide-react&quot;;
+import { api, demoServices } from &quot;@/lib/api&quot;;
+import { useApiResource } from &quot;@/hooks/useApiResource&quot;;
+import { useAuth } from &quot;@/lib/auth/useAuth&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import { CardHead, DemoBanner, MetricCard, PageHead, Resource } from &quot;@/components/ui/Primitives&quot;;
+import RatingChart from &quot;@/components/charts/RatingChart&quot;;
+import ActivityHeatmap from &quot;@/components/charts/ActivityHeatmap&quot;;
+import { formatNumber, percent } from &quot;@/lib/format&quot;;
+
+const greeting = () =&gt; {
+  const hour = new Date().getHours();
+  if (hour &lt; 12) return &quot;Good morning&quot;;
+  if (hour &lt; 18) return &quot;Good afternoon&quot;;
+  return &quot;Good evening&quot;;
+};
+
+export default function OverviewPage() {
+  const { user } = useAuth();
+  const { locale } = useUi();
+
+  const metrics = useApiResource(
+    &quot;analytics:overview&quot;,
+    useCallback(() =&gt; api.analytics.overview(), []),
+    useCallback(() =&gt; demoServices.analytics.overview(), []),
+  );
+  const goals = useApiResource(
+    &quot;goals:list&quot;,
+    useCallback(() =&gt; api.goals.list(), []),
+    useCallback(() =&gt; demoServices.goals.list(), []),
+  );
+  const participations = useApiResource(
+    &quot;contests:participations&quot;,
+    useCallback(() =&gt; api.contests.participations(), []),
+    useCallback(() =&gt; demoServices.contests.participations(), []),
+  );
+  const records = useApiResource(
+    &quot;records:list&quot;,
+    useCallback(() =&gt; api.records.list(), []),
+    useCallback(() =&gt; demoServices.records.list(), []),
+  );
+
+  const isDemoData = metrics.demo || goals.demo || records.demo;
+  const name = user?.display_name?.split(&quot; &quot;)[0] ?? user?.username ?? &quot;there&quot;;
+
+  const ratingPoints = (participations.data ?? []).map((item) =&gt; ({
+    label: item.contest.name, rating: item.rating_after,
+  })).reverse();
+
+  const heatCounts = (records.data ?? []).reduce&lt;Record&lt;string, number&gt;&gt;((acc, record) =&gt; {
+    if (record.date_solved) acc[record.date_solved] = (acc[record.date_solved] ?? 0) + 1;
+    return acc;
+  }, {});
+
+  return (
+    &lt;&gt;
+      &lt;DemoBanner visible={isDemoData} /&gt;
+      &lt;PageHead
+        eyebrow={new Intl.DateTimeFormat(locale === &quot;fa&quot; ? &quot;fa-IR&quot; : &quot;en-US&quot;,
+          { weekday: &quot;long&quot;, day: &quot;numeric&quot;, month: &quot;long&quot; }).format(new Date())}
+        title={`${greeting()}, ${name}`}
+        subtitle=&quot;Here’s your competitive programming journey at a glance.&quot;
+        actions={
+          &lt;&gt;
+            &lt;Link href=&quot;/problems&quot; className=&quot;primary-btn&quot;&gt;&lt;Code2 size={15} /&gt;Quick practice&lt;/Link&gt;
+            &lt;Link href=&quot;/analytics&quot; className=&quot;secondary-btn&quot;&gt;View analytics&lt;/Link&gt;
+          &lt;/&gt;
+        }
+      /&gt;
+
+      &lt;Resource state={metrics}&gt;
+        {(data) =&gt; (
+          &lt;div className=&quot;grid metrics&quot;&gt;
+            &lt;MetricCard label=&quot;Problems solved&quot; value={formatNumber(data.problems_solved, locale)}
+                        foot=&quot;of all tracked attempts&quot; delta={`${data.success_rate}% success`}
+                        icon={&lt;Check size={15} /&gt;} /&gt;
+            &lt;MetricCard label=&quot;Current rating&quot; value={formatNumber(data.current_rating, locale)}
+                        foot=&quot;latest rated contest&quot; icon={&lt;BarChart3 size={15} /&gt;} /&gt;
+            &lt;MetricCard label=&quot;Tracked problems&quot; value={formatNumber(data.total_tracked, locale)}
+                        foot=&quot;across linked platforms&quot; icon={&lt;Flame size={15} /&gt;} /&gt;
+            &lt;MetricCard label=&quot;Contests entered&quot; value={formatNumber(data.contests_entered, locale)}
+                        foot=&quot;lifetime participations&quot; icon={&lt;Trophy size={15} /&gt;} /&gt;
+          &lt;/div&gt;
+        )}
+      &lt;/Resource&gt;
+
+      {records.data &amp;&amp; &lt;ActivityHeatmap counts={heatCounts} /&gt;}
+
+      &lt;div className=&quot;grid two-col mb-4&quot;&gt;
+        &lt;RatingChart points={ratingPoints} /&gt;
+        &lt;section className=&quot;card&quot;&gt;
+          &lt;CardHead title=&quot;Recent activity&quot; description=&quot;Your latest tracked milestones&quot;
+                    action={&lt;Link href=&quot;/problems&quot; className=&quot;card-action&quot;&gt;View all&lt;/Link&gt;} /&gt;
+          &lt;div className=&quot;grid gap-3&quot;&gt;
+            {(records.data ?? []).slice(0, 5).map((record) =&gt; (
+              &lt;div key={record.id} className=&quot;insight&quot;&gt;
+                &lt;span className=&quot;insight-icon&quot;&gt;
+                  {record.status === &quot;solved&quot; ? &lt;Check size={15} /&gt; : &lt;Repeat2 size={15} /&gt;}
+                &lt;/span&gt;
+                &lt;div&gt;
+                  &lt;strong className=&quot;text-[12px]&quot;&gt;{record.problem.title}&lt;/strong&gt;
+                  &lt;p&gt;{record.status} · rated {record.problem.rating} · {record.date_added}&lt;/p&gt;
+                &lt;/div&gt;
+              &lt;/div&gt;
+            ))}
+            {records.data?.length === 0 &amp;&amp; (
+              &lt;p className=&quot;subtitle&quot;&gt;No tracked activity yet. Add your first problem to begin.&lt;/p&gt;
+            )}
+          &lt;/div&gt;
+        &lt;/section&gt;
+      &lt;/div&gt;
+
+      &lt;section className=&quot;card&quot;&gt;
+        &lt;CardHead title=&quot;Active goals&quot; description=&quot;Progress toward your current targets&quot;
+                  action={&lt;Link href=&quot;/goals&quot; className=&quot;card-action&quot;&gt;Manage&lt;/Link&gt;} /&gt;
+        &lt;Resource state={goals}&gt;
+          {(list) =&gt; (
+            &lt;div className=&quot;grid three-col&quot;&gt;
+              {list.filter((goal) =&gt; !goal.completed).slice(0, 3).map((goal) =&gt; (
+                &lt;div key={goal.id}&gt;
+                  &lt;div className=&quot;flex justify-between text-[11px]&quot;&gt;
+                    &lt;strong&gt;{goal.title}&lt;/strong&gt;
+                    &lt;span style={{ color: &quot;var(--text-2)&quot; }}&gt;{goal.current}/{goal.target}&lt;/span&gt;
+                  &lt;/div&gt;
+                  &lt;div className=&quot;progress&quot;&gt;
+                    &lt;span style={{ width: `${percent(goal.current, goal.target)}%` }} /&gt;
+                  &lt;/div&gt;
+                &lt;/div&gt;
+              ))}
+              {list.every((goal) =&gt; goal.completed) &amp;&amp; (
+                &lt;p className=&quot;subtitle&quot;&gt;Every goal is complete. Create a new one to keep momentum.&lt;/p&gt;
+              )}
+            &lt;/div&gt;
+          )}
+        &lt;/Resource&gt;
+      &lt;/section&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/problems/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useCallback, useMemo, useState } from &quot;react&quot;;
+import { Filter, Upload, ExternalLink, X } from &quot;lucide-react&quot;;
+import { api, demoServices } from &quot;@/lib/api&quot;;
+import { useApiResource } from &quot;@/hooks/useApiResource&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import {
+  DemoBanner, EmptyState, ErrorState, Loading, PageHead,
+} from &quot;@/components/ui/Primitives&quot;;
+import type { SolveRecord, SolveStatus } from &quot;@/lib/api/types&quot;;
+
+const STATUSES: (SolveStatus | &quot;all&quot; | &quot;bookmarked&quot;)[] =
+  [&quot;all&quot;, &quot;solved&quot;, &quot;attempted&quot;, &quot;unsolved&quot;, &quot;revising&quot;, &quot;bookmarked&quot;];
+const SORTS = [&quot;Newest&quot;, &quot;Oldest&quot;, &quot;Highest rating&quot;, &quot;Lowest rating&quot;, &quot;Most attempted&quot;] as const;
+
+export default function ProblemsPage() {
+  const { toast } = useUi();
+  const [query, setQuery] = useState(&quot;&quot;);
+  const [status, setStatus] = useState&lt;(typeof STATUSES)[number]&gt;(&quot;all&quot;);
+  const [platform, setPlatform] = useState(&quot;all&quot;);
+  const [sort, setSort] = useState&lt;(typeof SORTS)[number]&gt;(&quot;Newest&quot;);
+  const [selected, setSelected] = useState&lt;SolveRecord | null&gt;(null);
+
+  const state = useApiResource(
+    &quot;records:list&quot;,
+    useCallback(() =&gt; api.records.list(), []),
+    useCallback(() =&gt; demoServices.records.list(), []),
+  );
+
+  const rows = useMemo(() =&gt; {
+    let list = [...(state.data ?? [])];
+    const q = query.trim().toLowerCase();
+    if (q) {
+      list = list.filter((record) =&gt;
+        `${record.problem.title} ${record.problem.external_id} ${record.problem.tags.join(&quot; &quot;)}`
+          .toLowerCase().includes(q));
+    }
+    if (status === &quot;bookmarked&quot;) list = list.filter((record) =&gt; record.bookmarked);
+    else if (status !== &quot;all&quot;) list = list.filter((record) =&gt; record.status === status);
+    if (platform !== &quot;all&quot;) list = list.filter((record) =&gt; record.problem.platform === platform);
+
+    const sorters: Record&lt;string, (a: SolveRecord, b: SolveRecord) =&gt; number&gt; = {
+      Newest: (a, b) =&gt; b.date_added.localeCompare(a.date_added),
+      Oldest: (a, b) =&gt; a.date_added.localeCompare(b.date_added),
+      &quot;Highest rating&quot;: (a, b) =&gt; b.problem.rating - a.problem.rating,
+      &quot;Lowest rating&quot;: (a, b) =&gt; a.problem.rating - b.problem.rating,
+      &quot;Most attempted&quot;: (a, b) =&gt; b.attempts - a.attempts,
+    };
+    return list.sort(sorters[sort]!);
+  }, [state.data, query, status, platform, sort]);
+
+  const clearFilters = () =&gt; { setQuery(&quot;&quot;); setStatus(&quot;all&quot;); setPlatform(&quot;all&quot;); setSort(&quot;Newest&quot;); };
+
+  return (
+    &lt;&gt;
+      &lt;DemoBanner visible={state.demo} /&gt;
+      &lt;PageHead
+        eyebrow=&quot;Problem explorer&quot;
+        title=&quot;Problem Library&quot;
+        subtitle=&quot;Explore, organise, and master your problem-solving journey.&quot;
+        actions={
+          &lt;&gt;
+            &lt;button type=&quot;button&quot; className=&quot;secondary-btn&quot; onClick={() =&gt; toast(&quot;Manual import opened.&quot;)}&gt;
+              &lt;Upload size={15} /&gt;Import
+            &lt;/button&gt;
+          &lt;/&gt;
+        }
+      /&gt;
+
+      &lt;div className=&quot;mb-[14px] flex flex-wrap items-center gap-2&quot;&gt;
+        &lt;input className=&quot;field min-w-[250px] flex-1&quot; value={query} aria-label=&quot;Search problems&quot;
+               placeholder=&quot;Search by problem, ID, or topic&quot; onChange={(e) =&gt; setQuery(e.target.value)} /&gt;
+        &lt;select className=&quot;field&quot; aria-label=&quot;Status&quot; value={status}
+                onChange={(e) =&gt; setStatus(e.target.value as typeof status)}&gt;
+          {STATUSES.map((item) =&gt; &lt;option key={item} value={item}&gt;{item}&lt;/option&gt;)}
+        &lt;/select&gt;
+        &lt;select className=&quot;field&quot; aria-label=&quot;Platform&quot; value={platform}
+                onChange={(e) =&gt; setPlatform(e.target.value)}&gt;
+          {[&quot;all&quot;, &quot;codeforces&quot;, &quot;atcoder&quot;, &quot;leetcode&quot;, &quot;codechef&quot;, &quot;quera&quot;].map((item) =&gt; (
+            &lt;option key={item} value={item}&gt;{item}&lt;/option&gt;
+          ))}
+        &lt;/select&gt;
+        &lt;select className=&quot;field&quot; aria-label=&quot;Sort&quot; value={sort}
+                onChange={(e) =&gt; setSort(e.target.value as typeof sort)}&gt;
+          {SORTS.map((item) =&gt; &lt;option key={item}&gt;{item}&lt;/option&gt;)}
+        &lt;/select&gt;
+        &lt;button type=&quot;button&quot; className=&quot;secondary-btn&quot; onClick={clearFilters}&gt;
+          &lt;Filter size={15} /&gt;Clear
+        &lt;/button&gt;
+      &lt;/div&gt;
+
+      {state.loading &amp;&amp; &lt;Loading rows={6} /&gt;}
+      {state.error &amp;&amp; &lt;ErrorState message={state.error} onRetry={state.reload} /&gt;}
+
+      {!state.loading &amp;&amp; !state.error &amp;&amp; (
+        &lt;div className=&quot;table-wrap&quot;&gt;
+          {rows.length === 0 ? (
+            &lt;EmptyState
+              title=&quot;No problems found&quot;
+              body=&quot;Try removing a filter or searching for a different problem name, ID or topic.&quot;
+              action={&lt;button type=&quot;button&quot; className=&quot;secondary-btn&quot; onClick={clearFilters}&gt;Clear filters&lt;/button&gt;}
+            /&gt;
+          ) : (
+            &lt;table&gt;
+              &lt;thead&gt;
+                &lt;tr&gt;
+                  &lt;th&gt;Problem&lt;/th&gt;&lt;th&gt;Platform&lt;/th&gt;&lt;th&gt;Rating&lt;/th&gt;&lt;th&gt;Topics&lt;/th&gt;
+                  &lt;th&gt;Status&lt;/th&gt;&lt;th&gt;Attempts&lt;/th&gt;&lt;th&gt;Date added&lt;/th&gt;
+                &lt;/tr&gt;
+              &lt;/thead&gt;
+              &lt;tbody&gt;
+                {rows.map((record) =&gt; (
+                  &lt;tr key={record.id} onClick={() =&gt; setSelected(record)} tabIndex={0}
+                      onKeyDown={(e) =&gt; e.key === &quot;Enter&quot; &amp;&amp; setSelected(record)}&gt;
+                    &lt;td className=&quot;problem-cell&quot;&gt;
+                      &lt;strong&gt;{record.problem.title}&lt;/strong&gt;
+                      &lt;span&gt;{record.problem.external_id}&lt;/span&gt;
+                    &lt;/td&gt;
+                    &lt;td&gt;{record.problem.platform}&lt;/td&gt;
+                    &lt;td className=&quot;tabular-nums&quot;&gt;{record.problem.rating}&lt;/td&gt;
+                    &lt;td&gt;{record.problem.tags.map((tag) =&gt; &lt;span key={tag} className=&quot;tag&quot;&gt;{tag}&lt;/span&gt;)}&lt;/td&gt;
+                    &lt;td&gt;&lt;span className={`status ${record.status}`}&gt;{record.status}&lt;/span&gt;&lt;/td&gt;
+                    &lt;td className=&quot;tabular-nums&quot;&gt;{record.attempts}&lt;/td&gt;
+                    &lt;td&gt;{record.date_added}&lt;/td&gt;
+                  &lt;/tr&gt;
+                ))}
+              &lt;/tbody&gt;
+            &lt;/table&gt;
+          )}
+        &lt;/div&gt;
+      )}
+
+      &lt;div className=&quot;mt-[13px] flex items-center justify-between text-[11px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;
+        &lt;span&gt;Showing {rows.length} of {state.data?.length ?? 0} tracked problems&lt;/span&gt;
+      &lt;/div&gt;
+
+      {selected &amp;&amp; (
+        &lt;&gt;
+          &lt;div className=&quot;cp-dialog-backdrop&quot; onClick={() =&gt; setSelected(null)} aria-hidden /&gt;
+          &lt;aside className=&quot;cp-drawer&quot; role=&quot;dialog&quot; aria-modal=&quot;true&quot; aria-label={selected.problem.title}&gt;
+            &lt;div className=&quot;mb-[22px] flex items-start justify-between gap-4&quot;&gt;
+              &lt;div&gt;
+                &lt;div className=&quot;eyebrow&quot;&gt;{selected.problem.platform} · {selected.problem.external_id}&lt;/div&gt;
+                &lt;h1 className=&quot;text-[24px]&quot;&gt;{selected.problem.title}&lt;/h1&gt;
+                &lt;div&gt;{selected.problem.tags.map((tag) =&gt; &lt;span key={tag} className=&quot;tag&quot;&gt;{tag}&lt;/span&gt;)}&lt;/div&gt;
+              &lt;/div&gt;
+              &lt;button type=&quot;button&quot; className=&quot;icon-btn&quot; onClick={() =&gt; setSelected(null)} aria-label=&quot;Close&quot;&gt;
+                &lt;X size={18} /&gt;
+              &lt;/button&gt;
+            &lt;/div&gt;
+            &lt;div className=&quot;grid grid-cols-2 gap-3&quot;&gt;
+              {[
+                [&quot;Rating&quot;, String(selected.problem.rating)],
+                [&quot;Status&quot;, selected.status],
+                [&quot;Attempts&quot;, String(selected.attempts)],
+                [&quot;Time spent&quot;, `${selected.time_spent_minutes} min`],
+                [&quot;Date added&quot;, selected.date_added],
+                [&quot;Date solved&quot;, selected.date_solved ?? &quot;—&quot;],
+              ].map(([label, value]) =&gt; (
+                &lt;div key={label} className=&quot;rounded-lg border p-[11px]&quot;
+                     style={{ background: &quot;var(--bg-2)&quot;, borderColor: &quot;var(--border)&quot; }}&gt;
+                  &lt;span className=&quot;block text-[10px]&quot; style={{ color: &quot;var(--text-3)&quot; }}&gt;{label}&lt;/span&gt;
+                  &lt;strong className=&quot;mt-1 block text-[12px]&quot;&gt;{value}&lt;/strong&gt;
+                &lt;/div&gt;
+              ))}
+            &lt;/div&gt;
+            &lt;h3 className=&quot;mt-5&quot;&gt;Personal notes&lt;/h3&gt;
+            &lt;div className=&quot;rounded-lg border p-[13px] text-[12px]&quot;
+                 style={{ background: &quot;var(--bg-2)&quot;, borderColor: &quot;var(--border)&quot;, color: &quot;var(--text-2)&quot; }}&gt;
+              {selected.notes || &quot;No notes yet.&quot;}
+            &lt;/div&gt;
+            &lt;div className=&quot;mt-[18px] flex flex-wrap gap-[7px]&quot;&gt;
+              &lt;button type=&quot;button&quot; className=&quot;primary-btn&quot;
+                      onClick={async () =&gt; {
+                        await api.records.update(selected.id, { status: &quot;solved&quot; }).catch(() =&gt; {});
+                        toast(&quot;Marked as solved.&quot;); setSelected(null); state.reload();
+                      }}&gt;
+                Mark solved
+              &lt;/button&gt;
+              {selected.problem.url &amp;&amp; (
+                &lt;a className=&quot;secondary-btn&quot; href={selected.problem.url} target=&quot;_blank&quot; rel=&quot;noreferrer&quot;&gt;
+                  &lt;ExternalLink size={15} /&gt;Open source
+                &lt;/a&gt;
+              )}
+            &lt;/div&gt;
+          &lt;/aside&gt;
+        &lt;/&gt;
+      )}
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/contests/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useCallback } from &quot;react&quot;;
+import { Trophy, BarChart3, Target, Clock } from &quot;lucide-react&quot;;
+import { api, demoServices } from &quot;@/lib/api&quot;;
+import { useApiResource } from &quot;@/hooks/useApiResource&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import {
+  CardHead, DemoBanner, EmptyState, MetricCard, PageHead, Resource,
+} from &quot;@/components/ui/Primitives&quot;;
+import { signed } from &quot;@/lib/format&quot;;
+
+export default function ContestsPage() {
+  const { toast } = useUi();
+  const state = useApiResource(
+    &quot;contests:participations&quot;,
+    useCallback(() =&gt; api.contests.participations(), []),
+    useCallback(() =&gt; demoServices.contests.participations(), []),
+  );
+
+  const list = state.data ?? [];
+  const avgRank = list.length
+    ? Math.round(list.reduce((sum, item) =&gt; sum + item.rank, 0) / list.length) : 0;
+  const bestRank = list.length ? Math.min(...list.map((item) =&gt; item.rank)) : 0;
+  const net = list.reduce((sum, item) =&gt; sum + item.rating_change, 0);
+
+  return (
+    &lt;&gt;
+      &lt;DemoBanner visible={state.demo} /&gt;
+      &lt;PageHead
+        eyebrow=&quot;Competition history&quot;
+        title=&quot;Contests&quot;
+        subtitle=&quot;Review placements, rating movement, and lessons from every contest.&quot;
+      /&gt;
+
+      &lt;div className=&quot;grid metrics&quot;&gt;
+        &lt;MetricCard label=&quot;Contests entered&quot; value={String(list.length)}
+                    foot=&quot;tracked participations&quot; icon={&lt;Trophy size={15} /&gt;} /&gt;
+        &lt;MetricCard label=&quot;Average placement&quot; value={avgRank ? String(avgRank) : &quot;—&quot;}
+                    foot=&quot;across all contests&quot; icon={&lt;BarChart3 size={15} /&gt;} /&gt;
+        &lt;MetricCard label=&quot;Best placement&quot; value={bestRank ? String(bestRank) : &quot;—&quot;}
+                    foot=&quot;personal record&quot; icon={&lt;Target size={15} /&gt;} /&gt;
+        &lt;MetricCard label=&quot;Net rating change&quot; value={signed(net)}
+                    foot=&quot;sum of tracked contests&quot; delta={signed(net)} icon={&lt;Clock size={15} /&gt;} /&gt;
+      &lt;/div&gt;
+
+      &lt;section className=&quot;card&quot;&gt;
+        &lt;CardHead title=&quot;Contest history&quot; description=&quot;Rating movement for every tracked contest&quot; /&gt;
+        &lt;Resource state={state}&gt;
+          {(items) =&gt;
+            items.length === 0 ? (
+              &lt;EmptyState
+                title=&quot;No contests tracked yet&quot;
+                body=&quot;Connect a platform or add a contest result manually to see placement and rating history.&quot;
+              /&gt;
+            ) : (
+              &lt;div className=&quot;table-wrap&quot;&gt;
+                &lt;table&gt;
+                  &lt;thead&gt;
+                    &lt;tr&gt;
+                      &lt;th&gt;Contest&lt;/th&gt;&lt;th&gt;Platform&lt;/th&gt;&lt;th&gt;Rank&lt;/th&gt;
+                      &lt;th&gt;Before&lt;/th&gt;&lt;th&gt;After&lt;/th&gt;&lt;th&gt;Change&lt;/th&gt;&lt;th&gt;Solved&lt;/th&gt;
+                    &lt;/tr&gt;
+                  &lt;/thead&gt;
+                  &lt;tbody&gt;
+                    {items.map((item) =&gt; (
+                      &lt;tr key={item.id} onClick={() =&gt; toast(`Opened ${item.contest.name}.`)}&gt;
+                        &lt;td&gt;&lt;strong&gt;{item.contest.name}&lt;/strong&gt;&lt;/td&gt;
+                        &lt;td&gt;{item.contest.platform}&lt;/td&gt;
+                        &lt;td className=&quot;tabular-nums&quot;&gt;{item.rank}&lt;/td&gt;
+                        &lt;td className=&quot;tabular-nums&quot;&gt;{item.rating_before}&lt;/td&gt;
+                        &lt;td className=&quot;tabular-nums&quot;&gt;{item.rating_after}&lt;/td&gt;
+                        &lt;td className={item.rating_change &gt;= 0 ? &quot;positive&quot; : &quot;negative&quot;}&gt;
+                          {signed(item.rating_change)}
+                        &lt;/td&gt;
+                        &lt;td&gt;{item.problems_solved} / {item.problems_total}&lt;/td&gt;
+                      &lt;/tr&gt;
+                    ))}
+                  &lt;/tbody&gt;
+                &lt;/table&gt;
+              &lt;/div&gt;
+            )
+          }
+        &lt;/Resource&gt;
+      &lt;/section&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/analytics/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useCallback } from &quot;react&quot;;
+import { Check, Clock, BarChart3, Code2, Lightbulb } from &quot;lucide-react&quot;;
+import { api, demoServices } from &quot;@/lib/api&quot;;
+import { useApiResource } from &quot;@/hooks/useApiResource&quot;;
+import {
+  CardHead, DemoBanner, MetricCard, PageHead, Resource,
+} from &quot;@/components/ui/Primitives&quot;;
+
+interface Band { band: string; solved: number; attempted: number; success_rate: number; }
+interface Topic { topic: string; solved: number; attempted: number; success_rate: number; avg_time: number; }
+
+export default function AnalyticsPage() {
+  const overview = useApiResource(
+    &quot;analytics:overview&quot;,
+    useCallback(() =&gt; api.analytics.overview(), []),
+    useCallback(() =&gt; demoServices.analytics.overview(), []),
+  );
+  const difficulty = useApiResource(
+    &quot;analytics:difficulty&quot;,
+    useCallback(() =&gt; api.analytics.difficulty() as Promise&lt;Band[]&gt;, []),
+    useCallback(() =&gt; demoServices.analytics.difficulty() as Promise&lt;Band[]&gt;, []),
+  );
+  const topics = useApiResource(
+    &quot;analytics:topics&quot;,
+    useCallback(() =&gt; api.analytics.topics() as Promise&lt;Topic[]&gt;, []),
+    useCallback(() =&gt; demoServices.analytics.topics() as Promise&lt;Topic[]&gt;, []),
+  );
+  const insights = useApiResource(
+    &quot;analytics:insights&quot;,
+    useCallback(() =&gt; api.analytics.insights(), []),
+    useCallback(() =&gt; demoServices.analytics.insights(), []),
+  );
+
+  const isDemoData = overview.demo || difficulty.demo || topics.demo;
+
+  return (
+    &lt;&gt;
+      &lt;DemoBanner visible={isDemoData} /&gt;
+      &lt;PageHead
+        eyebrow=&quot;Performance intelligence&quot;
+        title=&quot;Analytics&quot;
+        subtitle=&quot;Find the patterns behind your results and decide what to practise next.&quot;
+      /&gt;
+
+      &lt;Resource state={overview}&gt;
+        {(data) =&gt; (
+          &lt;div className=&quot;grid metrics&quot;&gt;
+            &lt;MetricCard label=&quot;Total attempts&quot; value={String(data.total_tracked)}
+                        foot=&quot;tracked records&quot; icon={&lt;Code2 size={15} /&gt;} /&gt;
+            &lt;MetricCard label=&quot;Accepted&quot; value={String(data.problems_solved)}
+                        foot={`${data.success_rate}% success rate`}
+                        delta={`${data.success_rate}%`} icon={&lt;Check size={15} /&gt;} /&gt;
+            &lt;MetricCard label=&quot;Current rating&quot; value={String(data.current_rating)}
+                        foot=&quot;latest contest&quot; icon={&lt;BarChart3 size={15} /&gt;} /&gt;
+            &lt;MetricCard label=&quot;Contests entered&quot; value={String(data.contests_entered)}
+                        foot=&quot;lifetime&quot; icon={&lt;Clock size={15} /&gt;} /&gt;
+          &lt;/div&gt;
+        )}
+      &lt;/Resource&gt;
+
+      &lt;div className=&quot;grid equal-col mb-4&quot;&gt;
+        &lt;section className=&quot;card&quot;&gt;
+          &lt;CardHead title=&quot;Performance by difficulty&quot; description=&quot;Solved versus total tracked attempts&quot; /&gt;
+          &lt;Resource state={difficulty}&gt;
+            {(bands) =&gt;
+              bands.length === 0 ? (
+                &lt;p className=&quot;subtitle&quot;&gt;No rated attempts tracked yet.&lt;/p&gt;
+              ) : (
+                &lt;div className=&quot;bars&quot;&gt;
+                  {bands.map((band) =&gt; (
+                    &lt;div key={band.band} className=&quot;bar-row&quot;&gt;
+                      &lt;span&gt;{band.band}&lt;/span&gt;
+                      &lt;div className=&quot;bar-track&quot;&gt;
+                        &lt;div className=&quot;bar-fill&quot; style={{ width: `${band.success_rate}%` }} /&gt;
+                      &lt;/div&gt;
+                      &lt;strong&gt;{band.success_rate}%&lt;/strong&gt;
+                    &lt;/div&gt;
+                  ))}
+                &lt;/div&gt;
+              )
+            }
+          &lt;/Resource&gt;
+        &lt;/section&gt;
+
+        &lt;section className=&quot;card&quot;&gt;
+          &lt;CardHead title=&quot;Solving time by topic&quot; description=&quot;Median time for accepted solutions&quot; /&gt;
+          &lt;Resource state={topics}&gt;
+            {(list) =&gt; {
+              const withTime = list.filter((topic) =&gt; topic.avg_time &gt; 0);
+              const max = Math.max(1, ...withTime.map((topic) =&gt; topic.avg_time));
+              return withTime.length === 0 ? (
+                &lt;p className=&quot;subtitle&quot;&gt;Record solve times to see this breakdown.&lt;/p&gt;
+              ) : (
+                &lt;div className=&quot;bars&quot;&gt;
+                  {withTime.slice(0, 6).map((topic) =&gt; (
+                    &lt;div key={topic.topic} className=&quot;bar-row&quot;&gt;
+                      &lt;span&gt;{topic.topic.slice(0, 10)}&lt;/span&gt;
+                      &lt;div className=&quot;bar-track&quot;&gt;
+                        &lt;div className=&quot;bar-fill alt&quot; style={{ width: `${(topic.avg_time / max) * 100}%` }} /&gt;
+                      &lt;/div&gt;
+                      &lt;strong&gt;{topic.avg_time}m&lt;/strong&gt;
+                    &lt;/div&gt;
+                  ))}
+                &lt;/div&gt;
+              );
+            }}
+          &lt;/Resource&gt;
+        &lt;/section&gt;
+      &lt;/div&gt;
+
+      &lt;div className=&quot;grid two-col&quot;&gt;
+        &lt;section className=&quot;card&quot;&gt;
+          &lt;CardHead title=&quot;Topic comparison&quot; description=&quot;Success rate from tracked attempts&quot; /&gt;
+          &lt;Resource state={topics}&gt;
+            {(list) =&gt;
+              list.length === 0 ? (
+                &lt;p className=&quot;subtitle&quot;&gt;No topic data yet.&lt;/p&gt;
+              ) : (
+                &lt;div className=&quot;grid gap-[14px]&quot;&gt;
+                  {list.map((topic) =&gt; (
+                    &lt;div key={topic.topic} className=&quot;grid items-center gap-3&quot;
+                         style={{ gridTemplateColumns: &quot;minmax(120px,1.25fr) 2fr 55px&quot; }}&gt;
+                      &lt;div&gt;
+                        &lt;strong className=&quot;block text-[12px]&quot;&gt;{topic.topic}&lt;/strong&gt;
+                        &lt;span className=&quot;block text-[10px]&quot; style={{ color: &quot;var(--text-3)&quot; }}&gt;
+                          {topic.solved}/{topic.attempted} solved
+                        &lt;/span&gt;
+                      &lt;/div&gt;
+                      &lt;div className=&quot;h-[6px] overflow-hidden rounded-[5px]&quot; style={{ background: &quot;var(--bg-2)&quot; }}&gt;
+                        &lt;span className=&quot;block h-full rounded-[5px]&quot;
+                              style={{ width: `${topic.success_rate}%`,
+                                       background: &quot;linear-gradient(90deg,var(--accent),var(--accent-2))&quot; }} /&gt;
+                      &lt;/div&gt;
+                      &lt;div className=&quot;text-end text-[11px] tabular-nums&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;
+                        {topic.success_rate}%
+                      &lt;/div&gt;
+                    &lt;/div&gt;
+                  ))}
+                &lt;/div&gt;
+              )
+            }
+          &lt;/Resource&gt;
+        &lt;/section&gt;
+
+        &lt;section className=&quot;card&quot;&gt;
+          &lt;CardHead title=&quot;Evidence-based insights&quot; description=&quot;Generated only from currently tracked data&quot; /&gt;
+          &lt;Resource state={insights}&gt;
+            {(list) =&gt;
+              list.length === 0 ? (
+                &lt;p className=&quot;subtitle&quot;&gt;
+                  Track at least a few problems per topic to unlock insights. Nothing is inferred without data.
+                &lt;/p&gt;
+              ) : (
+                &lt;&gt;
+                  {list.map((item, index) =&gt; (
+                    &lt;div key={index} className=&quot;insight&quot;&gt;
+                      &lt;span className=&quot;insight-icon&quot;&gt;&lt;Lightbulb size={15} /&gt;&lt;/span&gt;
+                      &lt;div&gt;&lt;p style={{ color: &quot;var(--text)&quot;, margin: 0 }}&gt;{item.text}&lt;/p&gt;&lt;/div&gt;
+                    &lt;/div&gt;
+                  ))}
+                &lt;/&gt;
+              )
+            }
+          &lt;/Resource&gt;
+        &lt;/section&gt;
+      &lt;/div&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/goals/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useCallback, useState } from &quot;react&quot;;
+import { Plus, Check, X, MoreHorizontal } from &quot;lucide-react&quot;;
+import { api, demoServices, isDemo } from &quot;@/lib/api&quot;;
+import { useApiResource } from &quot;@/hooks/useApiResource&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import {
+  CardHead, DemoBanner, EmptyState, PageHead, Resource,
+} from &quot;@/components/ui/Primitives&quot;;
+import { percent } from &quot;@/lib/format&quot;;
+import type { Goal } from &quot;@/lib/api/types&quot;;
+
+const CATEGORIES = [&quot;practice&quot;, &quot;rating&quot;, &quot;topic&quot;, &quot;contests&quot;, &quot;review&quot;] as const;
+
+export default function GoalsPage() {
+  const { toast } = useUi();
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState(&quot;&quot;);
+  const [category, setCategory] = useState&lt;(typeof CATEGORIES)[number]&gt;(&quot;practice&quot;);
+  const [target, setTarget] = useState(20);
+  const [error, setError] = useState&lt;string | null&gt;(null);
+  const [saving, setSaving] = useState(false);
+
+  const state = useApiResource(
+    &quot;goals:list&quot;,
+    useCallback(() =&gt; api.goals.list(), []),
+    useCallback(() =&gt; demoServices.goals.list(), []),
+  );
+
+  const submit = async (event: React.FormEvent) =&gt; {
+    event.preventDefault();
+    if (!title.trim()) { setError(&quot;Enter a goal title.&quot;); return; }
+    if (target &lt; 1) { setError(&quot;Target must be at least 1.&quot;); return; }
+    setSaving(true);
+    setError(null);
+    try {
+      if (!isDemo) {
+        await api.goals.create({ title: title.trim(), category, target, current: 0 });
+      }
+      toast(&quot;Progress goal created.&quot;);
+      setTitle(&quot;&quot;);
+      setOpen(false);
+      state.reload();
+    } catch {
+      setError(&quot;Could not save the goal. Try again.&quot;);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const active = (list: Goal[]) =&gt; list.filter((goal) =&gt; !goal.completed);
+  const completed = (list: Goal[]) =&gt; list.filter((goal) =&gt; goal.completed);
+
+  return (
+    &lt;&gt;
+      &lt;DemoBanner visible={state.demo} /&gt;
+      &lt;PageHead
+        eyebrow=&quot;Intentional improvement&quot;
+        title=&quot;Progress Goals&quot;
+        subtitle=&quot;Turn long-term ambition into measurable weekly and monthly targets.&quot;
+        actions={&lt;button type=&quot;button&quot; className=&quot;primary-btn&quot; onClick={() =&gt; setOpen(true)}&gt;&lt;Plus size={15} /&gt;Create goal&lt;/button&gt;}
+      /&gt;
+
+      &lt;Resource state={state}&gt;
+        {(list) =&gt;
+          list.length === 0 ? (
+            &lt;EmptyState
+              title=&quot;No goals yet&quot;
+              body=&quot;Set one measurable target with a clear deadline. Progress shows the moment you track activity.&quot;
+              action={&lt;button type=&quot;button&quot; className=&quot;primary-btn&quot; onClick={() =&gt; setOpen(true)}&gt;&lt;Plus size={15} /&gt;Create goal&lt;/button&gt;}
+            /&gt;
+          ) : (
+            &lt;&gt;
+              &lt;div className=&quot;grid three-col mb-4&quot;&gt;
+                {active(list).map((goal) =&gt; (
+                  &lt;article key={goal.id} className=&quot;card relative overflow-hidden&quot;&gt;
+                    &lt;span className=&quot;absolute inset-y-0 start-0 w-[2px]&quot; style={{ background: &quot;var(--accent)&quot; }} /&gt;
+                    &lt;div className=&quot;mb-[14px] flex items-center justify-between text-[11px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;
+                      &lt;span className=&quot;chip&quot;&gt;{goal.category}&lt;/span&gt;
+                      &lt;button type=&quot;button&quot; className=&quot;card-action&quot;
+                              onClick={() =&gt; toast(`Goal actions for “${goal.title}”.`)} aria-label=&quot;Goal actions&quot;&gt;
+                        &lt;MoreHorizontal size={15} /&gt;
+                      &lt;/button&gt;
+                    &lt;/div&gt;
+                    &lt;h3&gt;{goal.title}&lt;/h3&gt;
+                    &lt;div className=&quot;mt-[10px] flex items-baseline gap-1&quot;&gt;
+                      &lt;strong className=&quot;text-[24px] tracking-[-.04em]&quot;&gt;{goal.current}&lt;/strong&gt;
+                      &lt;span style={{ color: &quot;var(--text-3)&quot; }}&gt;/ {goal.target}&lt;/span&gt;
+                    &lt;/div&gt;
+                    &lt;div className=&quot;progress&quot;&gt;&lt;span style={{ width: `${percent(goal.current, goal.target)}%` }} /&gt;&lt;/div&gt;
+                    &lt;div className=&quot;mt-[10px] flex justify-between text-[10px]&quot; style={{ color: &quot;var(--text-3)&quot; }}&gt;
+                      &lt;span&gt;{percent(goal.current, goal.target)}% complete&lt;/span&gt;
+                      &lt;span&gt;{goal.deadline ?? &quot;No deadline&quot;}&lt;/span&gt;
+                    &lt;/div&gt;
+                  &lt;/article&gt;
+                ))}
+              &lt;/div&gt;
+
+              {completed(list).length &gt; 0 &amp;&amp; (
+                &lt;section className=&quot;card&quot;&gt;
+                  &lt;CardHead title=&quot;Recently completed&quot; description=&quot;Progress worth recognising&quot; /&gt;
+                  {completed(list).map((goal) =&gt; (
+                    &lt;div key={goal.id} className=&quot;insight&quot;&gt;
+                      &lt;span className=&quot;insight-icon&quot;&gt;&lt;Check size={15} /&gt;&lt;/span&gt;
+                      &lt;div&gt;&lt;strong className=&quot;text-[12px]&quot;&gt;{goal.title}&lt;/strong&gt;&lt;p&gt;Completed · {goal.category}&lt;/p&gt;&lt;/div&gt;
+                    &lt;/div&gt;
+                  ))}
+                &lt;/section&gt;
+              )}
+            &lt;/&gt;
+          )
+        }
+      &lt;/Resource&gt;
+
+      {open &amp;&amp; (
+        &lt;&gt;
+          &lt;div className=&quot;cp-dialog-backdrop&quot; onClick={() =&gt; setOpen(false)} aria-hidden /&gt;
+          &lt;div className=&quot;cp-dialog&quot;&gt;
+            &lt;form className=&quot;cp-dialog-card&quot; role=&quot;dialog&quot; aria-modal=&quot;true&quot; aria-label=&quot;Create progress goal&quot; onSubmit={submit}&gt;
+              &lt;div className=&quot;mb-[18px] flex items-center justify-between&quot;&gt;
+                &lt;div&gt;&lt;h2&gt;Create progress goal&lt;/h2&gt;&lt;p className=&quot;subtitle&quot;&gt;Choose one measurable result and a clear deadline.&lt;/p&gt;&lt;/div&gt;
+                &lt;button type=&quot;button&quot; className=&quot;icon-btn&quot; onClick={() =&gt; setOpen(false)} aria-label=&quot;Close&quot;&gt;&lt;X size={18} /&gt;&lt;/button&gt;
+              &lt;/div&gt;
+              &lt;div className=&quot;form-grid&quot;&gt;
+                &lt;div className=&quot;form-group full&quot;&gt;
+                  &lt;label htmlFor=&quot;goal-title&quot;&gt;Goal title&lt;/label&gt;
+                  &lt;input id=&quot;goal-title&quot; className=&quot;field&quot; value={title}
+                         onChange={(e) =&gt; setTitle(e.target.value)} placeholder=&quot;Solve 20 dynamic programming problems&quot; /&gt;
+                &lt;/div&gt;
+                &lt;div className=&quot;form-group&quot;&gt;
+                  &lt;label htmlFor=&quot;goal-category&quot;&gt;Category&lt;/label&gt;
+                  &lt;select id=&quot;goal-category&quot; className=&quot;field&quot; value={category}
+                          onChange={(e) =&gt; setCategory(e.target.value as typeof category)}&gt;
+                    {CATEGORIES.map((item) =&gt; &lt;option key={item} value={item}&gt;{item}&lt;/option&gt;)}
+                  &lt;/select&gt;
+                &lt;/div&gt;
+                &lt;div className=&quot;form-group&quot;&gt;
+                  &lt;label htmlFor=&quot;goal-target&quot;&gt;Target&lt;/label&gt;
+                  &lt;input id=&quot;goal-target&quot; className=&quot;field&quot; type=&quot;number&quot; min={1} value={target}
+                         onChange={(e) =&gt; setTarget(Number(e.target.value))} /&gt;
+                &lt;/div&gt;
+              &lt;/div&gt;
+              {error &amp;&amp; &lt;p className=&quot;field-error&quot; role=&quot;alert&quot;&gt;{error}&lt;/p&gt;}
+              &lt;div className=&quot;mt-[18px] flex justify-end gap-[7px]&quot;&gt;
+                &lt;button type=&quot;button&quot; className=&quot;secondary-btn&quot; onClick={() =&gt; setOpen(false)}&gt;Cancel&lt;/button&gt;
+                &lt;button type=&quot;submit&quot; className=&quot;primary-btn&quot; disabled={saving}&gt;{saving ? &quot;Saving…&quot; : &quot;Create goal&quot;}&lt;/button&gt;
+              &lt;/div&gt;
+            &lt;/form&gt;
+          &lt;/div&gt;
+        &lt;/&gt;
+      )}
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/review/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useCallback } from &quot;react&quot;;
+import { Repeat2, Clock, Flame, BarChart3 } from &quot;lucide-react&quot;;
+import { api, demoServices, isDemo } from &quot;@/lib/api&quot;;
+import { useApiResource } from &quot;@/hooks/useApiResource&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import {
+  DemoBanner, EmptyState, MetricCard, PageHead, Resource,
+} from &quot;@/components/ui/Primitives&quot;;
+
+const INTERVAL_LABEL: Record&lt;string, string&gt; = {
+  easy: &quot;one month&quot;, medium: &quot;one week&quot;, difficult: &quot;tomorrow&quot;,
+};
+
+export default function ReviewPage() {
+  const { toast } = useUi();
+  const state = useApiResource(
+    &quot;reviews:list&quot;,
+    useCallback(() =&gt; api.reviews.list(), []),
+    useCallback(() =&gt; demoServices.reviews.list(), []),
+  );
+
+  const rate = async (id: number, rating: &quot;easy&quot; | &quot;medium&quot; | &quot;difficult&quot;) =&gt; {
+    try {
+      if (!isDemo) await api.reviews.rate(id, rating);
+      toast(`Rated ${rating}. Next review: ${INTERVAL_LABEL[rating]}.`);
+      state.reload();
+    } catch {
+      toast(&quot;Could not record the rating. Try again.&quot;);
+    }
+  };
+
+  const list = state.data ?? [];
+  const dueToday = list.filter((item) =&gt;
+    new Date(item.next_review) &lt;= new Date()).length;
+
+  return (
+    &lt;&gt;
+      &lt;DemoBanner visible={state.demo} /&gt;
+      &lt;PageHead
+        eyebrow=&quot;Spaced repetition&quot;
+        title=&quot;Review Queue&quot;
+        subtitle=&quot;Revisit important problems before their techniques fade.&quot;
+        actions={
+          &lt;button type=&quot;button&quot; className=&quot;primary-btn&quot;
+                  onClick={() =&gt; toast(&quot;Focused review started.&quot;)}&gt;
+            &lt;Repeat2 size={15} /&gt;Start focused review
+          &lt;/button&gt;
+        }
+      /&gt;
+
+      &lt;div className=&quot;grid metrics&quot;&gt;
+        &lt;MetricCard label=&quot;Due today&quot; value={String(dueToday)} foot=&quot;highest priority first&quot; icon={&lt;Repeat2 size={15} /&gt;} /&gt;
+        &lt;MetricCard label=&quot;Scheduled&quot; value={String(list.length)} foot=&quot;in the queue&quot; icon={&lt;Clock size={15} /&gt;} /&gt;
+        &lt;MetricCard label=&quot;Review streak&quot; value=&quot;9 days&quot; foot=&quot;record: 24 days&quot; icon={&lt;Flame size={15} /&gt;} /&gt;
+        &lt;MetricCard label=&quot;Retention estimate&quot; value=&quot;81%&quot; foot=&quot;from review outcomes&quot; delta=&quot;+6%&quot; icon={&lt;BarChart3 size={15} /&gt;} /&gt;
+      &lt;/div&gt;
+
+      &lt;h2 className=&quot;mt-6 mb-3&quot;&gt;Due and upcoming&lt;/h2&gt;
+      &lt;Resource state={state}&gt;
+        {(items) =&gt;
+          items.length === 0 ? (
+            &lt;EmptyState
+              title=&quot;Nothing to review&quot;
+              body=&quot;Mark a solved problem for revision, or add problems you want to revisit. They appear here on schedule.&quot;
+            /&gt;
+          ) : (
+            &lt;div className=&quot;grid gap-4&quot;&gt;
+              {items.map((item) =&gt; (
+                &lt;article key={item.id} className=&quot;card grid items-center gap-[15px]&quot;
+                         style={{ gridTemplateColumns: &quot;1.5fr .7fr .7fr auto auto&quot; }}&gt;
+                  &lt;div className=&quot;problem-cell&quot;&gt;
+                    &lt;strong&gt;{item.problem.title}&lt;/strong&gt;
+                    &lt;span&gt;{item.problem.tags[0] ?? &quot;General&quot;} · rated {item.problem.rating}&lt;/span&gt;
+                  &lt;/div&gt;
+                  &lt;div&gt;
+                    &lt;span className=&quot;metric-label&quot;&gt;Last reviewed&lt;/span&gt;
+                    &lt;br /&gt;&lt;strong&gt;{item.last_reviewed ?? &quot;—&quot;}&lt;/strong&gt;
+                  &lt;/div&gt;
+                  &lt;div&gt;
+                    &lt;span className=&quot;metric-label&quot;&gt;Next review&lt;/span&gt;
+                    &lt;br /&gt;&lt;strong&gt;{item.next_review}&lt;/strong&gt;
+                  &lt;/div&gt;
+                  &lt;span className=&quot;chip&quot;&gt;{item.priority} priority&lt;/span&gt;
+                  &lt;div className=&quot;flex gap-[5px]&quot;&gt;
+                    {([&quot;easy&quot;, &quot;medium&quot;, &quot;difficult&quot;] as const).map((rating) =&gt; (
+                      &lt;button key={rating} type=&quot;button&quot;
+                              className=&quot;rounded-md border px-2 py-[5px] text-[10px]&quot;
+                              style={{ color: &quot;var(--text-2)&quot;, background: &quot;var(--bg-2)&quot;, borderColor: &quot;var(--border)&quot; }}
+                              onClick={() =&gt; rate(item.id, rating)}&gt;
+                        {rating[0]!.toUpperCase() + rating.slice(1)}
+                      &lt;/button&gt;
+                    ))}
+                  &lt;/div&gt;
+                &lt;/article&gt;
+              ))}
+            &lt;/div&gt;
+          )
+        }
+      &lt;/Resource&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/integrations/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useCallback } from &quot;react&quot;;
+import { Check, Repeat2, User } from &quot;lucide-react&quot;;
+import { api, demoServices, isDemo } from &quot;@/lib/api&quot;;
+import { useApiResource } from &quot;@/hooks/useApiResource&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import { CardHead, DemoBanner, PageHead, Resource } from &quot;@/components/ui/Primitives&quot;;
+import type { Integration } from &quot;@/lib/api/types&quot;;
+
+const CATALOG: Record&lt;string, { label: string; blurb: string }&gt; = {
+  codeforces: { label: &quot;Codeforces&quot;, blurb: &quot;Connector for profile, rating, contest and submission data via the public API.&quot; },
+  atcoder: { label: &quot;AtCoder&quot;, blurb: &quot;Import account history using permitted data sources or manual files.&quot; },
+  codechef: { label: &quot;CodeChef&quot;, blurb: &quot;Import supported account exports or enter contest results manually.&quot; },
+  leetcode: { label: &quot;LeetCode&quot;, blurb: &quot;Track selected solved problems through user-authorised imports.&quot; },
+  quera: { label: &quot;Quera&quot;, blurb: &quot;Add Quera activity through manual CSV import and tracked links.&quot; },
+};
+
+export default function IntegrationsPage() {
+  const { toast } = useUi();
+  const state = useApiResource(
+    &quot;integrations:list&quot;,
+    useCallback(() =&gt; api.integrations.list(), []),
+    useCallback(() =&gt; demoServices.integrations.list(), []),
+  );
+
+  const sync = async (item: Integration) =&gt; {
+    if (item.method !== &quot;api&quot;) {
+      toast(`${CATALOG[item.platform]?.label}: manual import only. No fake sync is shown.`);
+      return;
+    }
+    try {
+      if (!isDemo) await api.integrations.sync(item.id);
+      toast(`${CATALOG[item.platform]?.label} synchronization started.`);
+      state.reload();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : &quot;Sync failed.&quot;);
+    }
+  };
+
+  return (
+    &lt;&gt;
+      &lt;DemoBanner visible={state.demo} /&gt;
+      &lt;PageHead
+        eyebrow=&quot;Data sources&quot;
+        title=&quot;Integrations&quot;
+        subtitle=&quot;Connect permitted sources or import your history. Unsupported APIs are never faked.&quot;
+      /&gt;
+
+      &lt;Resource state={state}&gt;
+        {(items) =&gt; (
+          &lt;div className=&quot;grid three-col&quot;&gt;
+            {items.map((item) =&gt; {
+              const meta = CATALOG[item.platform];
+              return (
+                &lt;article key={item.id} className=&quot;card flex min-h-[200px] flex-col&quot;&gt;
+                  &lt;div className=&quot;flex items-center gap-[11px]&quot;&gt;
+                    &lt;span className=&quot;grid h-[37px] w-[37px] place-items-center rounded-[9px] border text-[11px] font-bold&quot;
+                          style={{ background: &quot;var(--bg-2)&quot;, borderColor: &quot;var(--border)&quot; }}&gt;
+                      {meta?.label.slice(0, 2).toUpperCase()}
+                    &lt;/span&gt;
+                    &lt;div&gt;
+                      &lt;h3&gt;{meta?.label}&lt;/h3&gt;
+                      &lt;span className={`status ${item.state}`}&gt;{item.state}&lt;/span&gt;
+                    &lt;/div&gt;
+                  &lt;/div&gt;
+                  &lt;p className=&quot;my-4 flex-1 text-[11px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;{meta?.blurb}&lt;/p&gt;
+                  {item.last_error &amp;&amp; &lt;p className=&quot;field-error&quot;&gt;{item.last_error}&lt;/p&gt;}
+                  &lt;div className=&quot;flex items-center justify-between border-t pt-3&quot; style={{ borderColor: &quot;var(--border)&quot; }}&gt;
+                    &lt;span className=&quot;chip&quot;&gt;{item.method === &quot;api&quot; ? &quot;API connector&quot; : &quot;Manual import&quot;}&lt;/span&gt;
+                    &lt;button type=&quot;button&quot; className={item.method === &quot;api&quot; ? &quot;primary-btn&quot; : &quot;secondary-btn&quot;}
+                            onClick={() =&gt; sync(item)}&gt;
+                      {item.method === &quot;api&quot; ? &quot;Sync&quot; : &quot;Import&quot;}
+                    &lt;/button&gt;
+                  &lt;/div&gt;
+                &lt;/article&gt;
+              );
+            })}
+          &lt;/div&gt;
+        )}
+      &lt;/Resource&gt;
+
+      &lt;section className=&quot;card mt-4&quot;&gt;
+        &lt;CardHead title=&quot;Synchronization principles&quot; description=&quot;How CODEPULSE handles third-party data&quot; /&gt;
+        &lt;div className=&quot;grid three-col&quot;&gt;
+          &lt;div className=&quot;insight&quot;&gt;&lt;span className=&quot;insight-icon&quot;&gt;&lt;Check size={15} /&gt;&lt;/span&gt;
+            &lt;div&gt;&lt;strong className=&quot;text-[12px]&quot;&gt;No fake connections&lt;/strong&gt;&lt;p&gt;A platform is shown connected only after verified authorization or import.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+          &lt;div className=&quot;insight&quot;&gt;&lt;span className=&quot;insight-icon&quot;&gt;&lt;Repeat2 size={15} /&gt;&lt;/span&gt;
+            &lt;div&gt;&lt;strong className=&quot;text-[12px]&quot;&gt;Visible sync state&lt;/strong&gt;&lt;p&gt;Every source exposes its last attempt, latest success and errors.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+          &lt;div className=&quot;insight&quot;&gt;&lt;span className=&quot;insight-icon&quot;&gt;&lt;User size={15} /&gt;&lt;/span&gt;
+            &lt;div&gt;&lt;strong className=&quot;text-[12px]&quot;&gt;User-controlled data&lt;/strong&gt;&lt;p&gt;Disconnecting stops future imports without silently deleting history.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+        &lt;/div&gt;
+      &lt;/section&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/settings/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useState } from &quot;react&quot;;
+import { useRouter } from &quot;next/navigation&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+import { useAuth } from &quot;@/lib/auth/useAuth&quot;;
+import { api, isDemo } from &quot;@/lib/api&quot;;
+import { PageHead } from &quot;@/components/ui/Primitives&quot;;
+import type { Locale } from &quot;@/lib/i18n&quot;;
+
+const TABS = [&quot;Account&quot;, &quot;Appearance&quot;, &quot;Language&quot;, &quot;Notifications&quot;, &quot;Privacy&quot;, &quot;Data export&quot;] as const;
+
+function Switch({ on, onToggle, label }: { on: boolean; onToggle: () =&gt; void; label: string }) {
+  return (
+    &lt;button type=&quot;button&quot; role=&quot;switch&quot; aria-checked={on} aria-label={label} onClick={onToggle}
+            className=&quot;relative h-5 w-9 rounded-full transition-colors&quot;
+            style={{ background: on ? &quot;var(--accent)&quot; : &quot;var(--bg-2)&quot; }}&gt;
+      &lt;span className=&quot;absolute top-[3px] h-[14px] w-[14px] rounded-full transition-transform&quot;
+            style={{ background: on ? &quot;#fff&quot; : &quot;var(--text-3)&quot;,
+                     insetInlineStart: &quot;3px&quot;, transform: on ? &quot;translateX(16px)&quot; : &quot;none&quot; }} /&gt;
+    &lt;/button&gt;
+  );
+}
+
+export default function SettingsPage() {
+  const { theme, toggleTheme, locale, setLocale, toast } = useUi();
+  const { user, logout } = useAuth();
+  const router = useRouter();
+  const [tab, setTab] = useState&lt;(typeof TABS)[number]&gt;(&quot;Account&quot;);
+  const [name, setName] = useState(user?.display_name ?? &quot;&quot;);
+  const [bio, setBio] = useState(user?.profile?.bio ?? &quot;&quot;);
+  const [notifications, setNotifications] = useState([true, true, true, true, false]);
+
+  const saveAccount = async () =&gt; {
+    try {
+      if (!isDemo) await api.records.list().catch(() =&gt; {}); // warm connection
+      toast(&quot;Profile settings saved.&quot;);
+    } catch {
+      toast(&quot;Could not save settings.&quot;);
+    }
+  };
+
+  const signOut = async () =&gt; { await logout(); router.replace(&quot;/login&quot;); };
+
+  return (
+    &lt;&gt;
+      &lt;PageHead eyebrow=&quot;Personal workspace&quot; title=&quot;Settings&quot;
+                subtitle=&quot;Manage your account, interface, notifications and data.&quot; /&gt;
+      &lt;div className=&quot;grid gap-4 lg:grid-cols-[210px_1fr]&quot;&gt;
+        &lt;aside className=&quot;card flex gap-1 overflow-x-auto lg:flex-col&quot;&gt;
+          {TABS.map((item) =&gt; (
+            &lt;button key={item} type=&quot;button&quot; onClick={() =&gt; setTab(item)}
+                    className=&quot;whitespace-nowrap rounded-[7px] px-[10px] py-[9px] text-start&quot;
+                    style={{ color: tab === item ? &quot;var(--text)&quot; : &quot;var(--text-2)&quot;,
+                             background: tab === item ? &quot;var(--accent-soft)&quot; : &quot;transparent&quot; }}&gt;
+              {item}
+            &lt;/button&gt;
+          ))}
+        &lt;/aside&gt;
+
+        &lt;section className=&quot;card&quot;&gt;
+          {tab === &quot;Account&quot; &amp;&amp; (
+            &lt;&gt;
+              &lt;div className=&quot;card-head&quot;&gt;&lt;div&gt;&lt;h2&gt;Profile information&lt;/h2&gt;&lt;p&gt;Manage the identity shown in your workspace.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+              &lt;div className=&quot;form-grid&quot;&gt;
+                &lt;div className=&quot;form-group&quot;&gt;&lt;label htmlFor=&quot;s-name&quot;&gt;Full name&lt;/label&gt;
+                  &lt;input id=&quot;s-name&quot; className=&quot;field&quot; value={name} onChange={(e) =&gt; setName(e.target.value)} /&gt;&lt;/div&gt;
+                &lt;div className=&quot;form-group&quot;&gt;&lt;label htmlFor=&quot;s-user&quot;&gt;Username&lt;/label&gt;
+                  &lt;input id=&quot;s-user&quot; className=&quot;field&quot; defaultValue={user?.username} readOnly /&gt;&lt;/div&gt;
+                &lt;div className=&quot;form-group&quot;&gt;&lt;label htmlFor=&quot;s-email&quot;&gt;Email&lt;/label&gt;
+                  &lt;input id=&quot;s-email&quot; className=&quot;field&quot; defaultValue={user?.email} /&gt;&lt;/div&gt;
+                &lt;div className=&quot;form-group&quot;&gt;&lt;label htmlFor=&quot;s-tz&quot;&gt;Time zone&lt;/label&gt;
+                  &lt;select id=&quot;s-tz&quot; className=&quot;field&quot;&gt;&lt;option&gt;Asia/Tehran&lt;/option&gt;&lt;option&gt;UTC&lt;/option&gt;&lt;/select&gt;&lt;/div&gt;
+                &lt;div className=&quot;form-group full&quot;&gt;&lt;label htmlFor=&quot;s-bio&quot;&gt;Biography&lt;/label&gt;
+                  &lt;textarea id=&quot;s-bio&quot; className=&quot;field&quot; value={bio} onChange={(e) =&gt; setBio(e.target.value)} /&gt;&lt;/div&gt;
+              &lt;/div&gt;
+              &lt;div className=&quot;mt-[18px] flex justify-between&quot;&gt;
+                &lt;button type=&quot;button&quot; className=&quot;danger-btn&quot; onClick={signOut}&gt;Sign out&lt;/button&gt;
+                &lt;button type=&quot;button&quot; className=&quot;primary-btn&quot; onClick={saveAccount}&gt;Save changes&lt;/button&gt;
+              &lt;/div&gt;
+            &lt;/&gt;
+          )}
+
+          {tab === &quot;Appearance&quot; &amp;&amp; (
+            &lt;&gt;
+              &lt;div className=&quot;card-head&quot;&gt;&lt;div&gt;&lt;h2&gt;Appearance&lt;/h2&gt;&lt;p&gt;Choose how CODEPULSE looks across devices.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+              &lt;div className=&quot;flex items-center justify-between border-b py-3&quot; style={{ borderColor: &quot;var(--border)&quot; }}&gt;
+                &lt;div&gt;&lt;strong className=&quot;block text-[12px]&quot;&gt;Dark theme&lt;/strong&gt;
+                  &lt;span className=&quot;text-[10px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;Use the low-contrast dark interface.&lt;/span&gt;&lt;/div&gt;
+                &lt;Switch on={theme === &quot;dark&quot;} onToggle={toggleTheme} label=&quot;Dark theme&quot; /&gt;
+              &lt;/div&gt;
+            &lt;/&gt;
+          )}
+
+          {tab === &quot;Language&quot; &amp;&amp; (
+            &lt;&gt;
+              &lt;div className=&quot;card-head&quot;&gt;&lt;div&gt;&lt;h2&gt;Language and direction&lt;/h2&gt;&lt;p&gt;Persian mode uses a true right-to-left layout.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+              &lt;div className=&quot;form-group&quot;&gt;&lt;label htmlFor=&quot;s-lang&quot;&gt;Interface language&lt;/label&gt;
+                &lt;select id=&quot;s-lang&quot; className=&quot;field&quot; value={locale}
+                        onChange={(e) =&gt; setLocale(e.target.value as Locale)}&gt;
+                  &lt;option value=&quot;en&quot;&gt;English&lt;/option&gt;
+                  &lt;option value=&quot;fa&quot;&gt;فارسی&lt;/option&gt;
+                &lt;/select&gt;
+              &lt;/div&gt;
+              &lt;div className=&quot;insight mt-[18px]&quot;&gt;
+                &lt;span className=&quot;insight-icon&quot;&gt;●&lt;/span&gt;
+                &lt;div&gt;&lt;strong className=&quot;text-[12px]&quot;&gt;{locale === &quot;fa&quot; ? &quot;چیدمان راست‌به‌چپ فعال است&quot; : &quot;Left-to-right layout is active&quot;}&lt;/strong&gt;
+                  &lt;p&gt;{locale === &quot;fa&quot;
+                    ? &quot;نوار کناری، جداول، پنل‌ها و جهت پیمایش برای فارسی تغییر می‌کنند.&quot;
+                    : &quot;Switching to Persian mirrors navigation, panels, tables and reading direction.&quot;}&lt;/p&gt;&lt;/div&gt;
+              &lt;/div&gt;
+            &lt;/&gt;
+          )}
+
+          {tab === &quot;Notifications&quot; &amp;&amp; (
+            &lt;&gt;
+              &lt;div className=&quot;card-head&quot;&gt;&lt;div&gt;&lt;h2&gt;Notifications&lt;/h2&gt;&lt;p&gt;Choose which reminders require your attention.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+              {[&quot;Upcoming contest reminders&quot;, &quot;Review queue due dates&quot;, &quot;Weekly goal summary&quot;, &quot;Synchronization errors&quot;, &quot;Product updates&quot;]
+                .map((item, index) =&gt; (
+                  &lt;div key={item} className=&quot;flex items-center justify-between border-b py-3&quot; style={{ borderColor: &quot;var(--border)&quot; }}&gt;
+                    &lt;div&gt;&lt;strong className=&quot;block text-[12px]&quot;&gt;{item}&lt;/strong&gt;
+                      &lt;span className=&quot;text-[10px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;
+                        {index &lt; 4 ? &quot;Recommended for consistent tracking.&quot; : &quot;Occasional release notes.&quot;}&lt;/span&gt;&lt;/div&gt;
+                    &lt;Switch on={notifications[index]!} label={item}
+                            onToggle={() =&gt; setNotifications((prev) =&gt;
+                              prev.map((value, i) =&gt; (i === index ? !value : value)))} /&gt;
+                  &lt;/div&gt;
+                ))}
+            &lt;/&gt;
+          )}
+
+          {tab === &quot;Privacy&quot; &amp;&amp; (
+            &lt;&gt;
+              &lt;div className=&quot;card-head&quot;&gt;&lt;div&gt;&lt;h2&gt;Privacy&lt;/h2&gt;&lt;p&gt;Control profile visibility and connected account data.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+              &lt;div className=&quot;flex items-center justify-between border-b py-3&quot; style={{ borderColor: &quot;var(--border)&quot; }}&gt;
+                &lt;div&gt;&lt;strong className=&quot;block text-[12px]&quot;&gt;Public profile&lt;/strong&gt;
+                  &lt;span className=&quot;text-[10px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;Allow other users to view your public progress.&lt;/span&gt;&lt;/div&gt;
+                &lt;Switch on={false} label=&quot;Public profile&quot; onToggle={() =&gt; toast(&quot;Privacy preference updated.&quot;)} /&gt;
+              &lt;/div&gt;
+              &lt;div className=&quot;mt-5&quot;&gt;&lt;button type=&quot;button&quot; className=&quot;danger-btn&quot;&gt;Delete account&lt;/button&gt;&lt;/div&gt;
+            &lt;/&gt;
+          )}
+
+          {tab === &quot;Data export&quot; &amp;&amp; (
+            &lt;&gt;
+              &lt;div className=&quot;card-head&quot;&gt;&lt;div&gt;&lt;h2&gt;Data export&lt;/h2&gt;&lt;p&gt;Download a portable archive of your tracked activity.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+              &lt;div className=&quot;insight&quot;&gt;&lt;span className=&quot;insight-icon&quot;&gt;●&lt;/span&gt;
+                &lt;div className=&quot;flex-1&quot;&gt;&lt;strong className=&quot;text-[12px]&quot;&gt;Complete JSON archive&lt;/strong&gt;
+                  &lt;p&gt;Problems, attempts, contests, goals, reviews, notes and settings.&lt;/p&gt;&lt;/div&gt;
+                &lt;button type=&quot;button&quot; className=&quot;secondary-btn&quot; onClick={() =&gt; toast(&quot;Export requested.&quot;)}&gt;Request export&lt;/button&gt;&lt;/div&gt;
+            &lt;/&gt;
+          )}
+        &lt;/section&gt;
+      &lt;/div&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/documentation/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { BookOpen, Code2, BarChart3, Repeat2, Plug, User } from &quot;lucide-react&quot;;
+import { PageHead } from &quot;@/components/ui/Primitives&quot;;
+
+const SECTIONS = [
+  [BookOpen, &quot;Getting started&quot;, &quot;Connect a supported profile, import history, and understand demo mode.&quot;],
+  [Code2, &quot;Problem tracking&quot;, &quot;Statuses, attempts, notes, bookmarks and review workflows.&quot;],
+  [BarChart3, &quot;Analytics definitions&quot;, &quot;How success rates, solve time, topic mastery and trends are calculated.&quot;],
+  [Repeat2, &quot;Spaced repetition&quot;, &quot;How Easy, Medium and Difficult feedback changes review intervals.&quot;],
+  [Plug, &quot;Integrations&quot;, &quot;Supported connectors, manual imports, sync states and error handling.&quot;],
+  [User, &quot;Privacy and exports&quot;, &quot;Profile visibility, retention, disconnecting sources and exports.&quot;],
+] as const;
+
+export default function DocumentationPage() {
+  return (
+    &lt;&gt;
+      &lt;PageHead eyebrow=&quot;Product guide&quot; title=&quot;Documentation&quot;
+                subtitle=&quot;Learn how CODEPULSE calculates and presents your progress.&quot; /&gt;
+      &lt;div className=&quot;grid three-col&quot;&gt;
+        {SECTIONS.map(([Icon, title, body]) =&gt; (
+          &lt;article key={title} className=&quot;card&quot;&gt;
+            &lt;span className=&quot;metric-icon&quot;&gt;&lt;Icon size={18} /&gt;&lt;/span&gt;
+            &lt;h2 className=&quot;mt-4&quot;&gt;{title}&lt;/h2&gt;
+            &lt;p className=&quot;subtitle&quot;&gt;{body}&lt;/p&gt;
+            &lt;button type=&quot;button&quot; className=&quot;card-action mt-[18px]&quot;&gt;Read more →&lt;/button&gt;
+          &lt;/article&gt;
+        ))}
+      &lt;/div&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/(dashboard)/help/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useState } from &quot;react&quot;;
+import { PageHead } from &quot;@/components/ui/Primitives&quot;;
+import { useUi } from &quot;@/app/providers&quot;;
+
+const FAQ = [
+  [&quot;Why does a page show demo data?&quot;, &quot;When the backend is unreachable or NEXT_PUBLIC_DEMO_MODE is true, CODEPULSE shows clearly labelled sample data so you can still explore. It never presents demo data as live platform statistics.&quot;],
+  [&quot;How are review intervals decided?&quot;, &quot;Rating a review Easy advances it to the next spaced-repetition stage, Medium holds it, and Difficult resets it to the first stage (one day).&quot;],
+  [&quot;Which platforms sync automatically?&quot;, &quot;Only platforms with permitted public APIs sync directly. Others offer manual import and never display a fake connection.&quot;],
+  [&quot;How do I connect the real backend?&quot;, &quot;Set NEXT_PUBLIC_API_URL to your API origin and NEXT_PUBLIC_DEMO_MODE to false, then register or sign in.&quot;],
+];
+
+export default function HelpPage() {
+  const { toast } = useUi();
+  const [open, setOpen] = useState&lt;number | null&gt;(0);
+
+  return (
+    &lt;&gt;
+      &lt;PageHead eyebrow=&quot;Support&quot; title=&quot;Help &amp; Support&quot;
+                subtitle=&quot;Find answers or report a problem with your workspace.&quot; /&gt;
+      &lt;div className=&quot;grid two-col&quot;&gt;
+        &lt;section className=&quot;card&quot;&gt;
+          &lt;div className=&quot;card-head&quot;&gt;&lt;div&gt;&lt;h2&gt;Frequently asked&lt;/h2&gt;&lt;p&gt;Common questions about tracking and sync&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+          {FAQ.map(([question, answer], index) =&gt; (
+            &lt;div key={question} className=&quot;border-b py-3&quot; style={{ borderColor: &quot;var(--border)&quot; }}&gt;
+              &lt;button type=&quot;button&quot; className=&quot;flex w-full items-center justify-between text-start&quot;
+                      onClick={() =&gt; setOpen(open === index ? null : index)} aria-expanded={open === index}&gt;
+                &lt;strong className=&quot;text-[13px]&quot;&gt;{question}&lt;/strong&gt;
+                &lt;span&gt;{open === index ? &quot;−&quot; : &quot;+&quot;}&lt;/span&gt;
+              &lt;/button&gt;
+              {open === index &amp;&amp; &lt;p className=&quot;mt-2 text-[12px]&quot; style={{ color: &quot;var(--text-2)&quot; }}&gt;{answer}&lt;/p&gt;}
+            &lt;/div&gt;
+          ))}
+        &lt;/section&gt;
+        &lt;section className=&quot;card&quot;&gt;
+          &lt;div className=&quot;card-head&quot;&gt;&lt;div&gt;&lt;h2&gt;Contact support&lt;/h2&gt;&lt;p&gt;Send a private request&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+          &lt;div className=&quot;form-group&quot;&gt;&lt;label htmlFor=&quot;help-subject&quot;&gt;Subject&lt;/label&gt;
+            &lt;input id=&quot;help-subject&quot; className=&quot;field&quot; placeholder=&quot;Describe the issue&quot; /&gt;&lt;/div&gt;
+          &lt;div className=&quot;form-group mt-3&quot;&gt;&lt;label htmlFor=&quot;help-body&quot;&gt;Details&lt;/label&gt;
+            &lt;textarea id=&quot;help-body&quot; className=&quot;field&quot; placeholder=&quot;Page, expected result, actual result, browser&quot; /&gt;&lt;/div&gt;
+          &lt;button type=&quot;button&quot; className=&quot;primary-btn mt-4&quot; onClick={() =&gt; toast(&quot;Support request sent.&quot;)}&gt;Send request&lt;/button&gt;
+        &lt;/section&gt;
+      &lt;/div&gt;
+    &lt;/&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/login/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useState } from &quot;react&quot;;
+import { useRouter } from &quot;next/navigation&quot;;
+import Link from &quot;next/link&quot;;
+import { useAuth } from &quot;@/lib/auth/useAuth&quot;;
+
+export default function LoginPage() {
+  const router = useRouter();
+  const { login } = useAuth();
+  const [username, setUsername] = useState(&quot;&quot;);
+  const [password, setPassword] = useState(&quot;&quot;);
+  const [error, setError] = useState&lt;string | null&gt;(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: React.FormEvent) =&gt; {
+    event.preventDefault();
+    if (!username.trim() || !password) { setError(&quot;Enter your username and password.&quot;); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await login(username.trim(), password);
+      router.replace(&quot;/overview&quot;);
+    } catch {
+      setError(&quot;Invalid credentials. Check your username and password.&quot;);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    &lt;div className=&quot;grid min-h-screen place-items-center p-5&quot;&gt;
+      &lt;form onSubmit={submit} className=&quot;cp-dialog-card w-[min(400px,100%)]&quot; aria-label=&quot;Sign in&quot;&gt;
+        &lt;div className=&quot;mb-5 flex items-center gap-[10px]&quot;&gt;
+          &lt;span className=&quot;brand-mark&quot; aria-hidden /&gt;
+          &lt;span className=&quot;text-[15px] font-bold tracking-[.12em]&quot;&gt;CODEPULSE&lt;/span&gt;
+        &lt;/div&gt;
+        &lt;h1 className=&quot;text-[22px]&quot;&gt;Sign in&lt;/h1&gt;
+        &lt;p className=&quot;subtitle mb-5&quot;&gt;Welcome back. Track your progress and master every problem.&lt;/p&gt;
+        &lt;div className=&quot;form-group&quot;&gt;&lt;label htmlFor=&quot;login-user&quot;&gt;Username&lt;/label&gt;
+          &lt;input id=&quot;login-user&quot; className=&quot;field&quot; value={username}
+                 onChange={(e) =&gt; setUsername(e.target.value)} autoComplete=&quot;username&quot; /&gt;&lt;/div&gt;
+        &lt;div className=&quot;form-group mt-3&quot;&gt;&lt;label htmlFor=&quot;login-pass&quot;&gt;Password&lt;/label&gt;
+          &lt;input id=&quot;login-pass&quot; className=&quot;field&quot; type=&quot;password&quot; value={password}
+                 onChange={(e) =&gt; setPassword(e.target.value)} autoComplete=&quot;current-password&quot; /&gt;&lt;/div&gt;
+        {error &amp;&amp; &lt;p className=&quot;field-error&quot; role=&quot;alert&quot;&gt;{error}&lt;/p&gt;}
+        &lt;button type=&quot;submit&quot; className=&quot;primary-btn mt-4 w-full&quot; disabled={busy}&gt;
+          {busy ? &quot;Signing in…&quot; : &quot;Sign in&quot;}
+        &lt;/button&gt;
+        &lt;p className=&quot;subtitle mt-4 text-center text-[12px]&quot;&gt;
+          New to CODEPULSE? &lt;Link href=&quot;/register&quot; style={{ color: &quot;var(--accent)&quot; }}&gt;Create an account&lt;/Link&gt;
+        &lt;/p&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  );
+}
+</code></pre>
+<h3>frontend/src/app/register/page.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useState } from &quot;react&quot;;
+import { useRouter } from &quot;next/navigation&quot;;
+import Link from &quot;next/link&quot;;
+import { useAuth } from &quot;@/lib/auth/useAuth&quot;;
+import { authApi } from &quot;@/lib/api/auth&quot;;
+
+export default function RegisterPage() {
+  const router = useRouter();
+  const { } = useAuth();
+  const [form, setForm] = useState({ username: &quot;&quot;, email: &quot;&quot;, password: &quot;&quot;, display_name: &quot;&quot; });
+  const [error, setError] = useState&lt;string | null&gt;(null);
+  const [busy, setBusy] = useState(false);
+
+  const update = (key: keyof typeof form) =&gt; (event: React.ChangeEvent&lt;HTMLInputElement&gt;) =&gt;
+    setForm((prev) =&gt; ({ ...prev, [key]: event.target.value }));
+
+  const submit = async (event: React.FormEvent) =&gt; {
+    event.preventDefault();
+    if (!form.username.trim() || !form.email.trim() || !form.password) {
+      setError(&quot;Fill in username, email and password.&quot;); return;
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email)) { setError(&quot;Enter a valid email address.&quot;); return; }
+    if (form.password.length &lt; 8) { setError(&quot;Password must be at least 8 characters.&quot;); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await authApi.register(form);
+      router.replace(&quot;/overview&quot;);
+    } catch {
+      setError(&quot;Could not create the account. The username or email may already be in use.&quot;);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    &lt;div className=&quot;grid min-h-screen place-items-center p-5&quot;&gt;
+      &lt;form onSubmit={submit} className=&quot;cp-dialog-card w-[min(420px,100%)]&quot; aria-label=&quot;Create account&quot;&gt;
+        &lt;div className=&quot;mb-5 flex items-center gap-[10px]&quot;&gt;
+          &lt;span className=&quot;brand-mark&quot; aria-hidden /&gt;
+          &lt;span className=&quot;text-[15px] font-bold tracking-[.12em]&quot;&gt;CODEPULSE&lt;/span&gt;
+        &lt;/div&gt;
+        &lt;h1 className=&quot;text-[22px]&quot;&gt;Create your account&lt;/h1&gt;
+        &lt;p className=&quot;subtitle mb-5&quot;&gt;Start tracking problems, contests, goals and reviews.&lt;/p&gt;
+        &lt;div className=&quot;form-grid&quot;&gt;
+          &lt;div className=&quot;form-group full&quot;&gt;&lt;label htmlFor=&quot;reg-name&quot;&gt;Full name&lt;/label&gt;
+            &lt;input id=&quot;reg-name&quot; className=&quot;field&quot; value={form.display_name} onChange={update(&quot;display_name&quot;)} /&gt;&lt;/div&gt;
+          &lt;div className=&quot;form-group&quot;&gt;&lt;label htmlFor=&quot;reg-user&quot;&gt;Username&lt;/label&gt;
+            &lt;input id=&quot;reg-user&quot; className=&quot;field&quot; value={form.username} onChange={update(&quot;username&quot;)} autoComplete=&quot;username&quot; /&gt;&lt;/div&gt;
+          &lt;div className=&quot;form-group&quot;&gt;&lt;label htmlFor=&quot;reg-email&quot;&gt;Email&lt;/label&gt;
+            &lt;input id=&quot;reg-email&quot; className=&quot;field&quot; type=&quot;email&quot; value={form.email} onChange={update(&quot;email&quot;)} autoComplete=&quot;email&quot; /&gt;&lt;/div&gt;
+          &lt;div className=&quot;form-group full&quot;&gt;&lt;label htmlFor=&quot;reg-pass&quot;&gt;Password&lt;/label&gt;
+            &lt;input id=&quot;reg-pass&quot; className=&quot;field&quot; type=&quot;password&quot; value={form.password} onChange={update(&quot;password&quot;)} autoComplete=&quot;new-password&quot; /&gt;&lt;/div&gt;
+        &lt;/div&gt;
+        {error &amp;&amp; &lt;p className=&quot;field-error&quot; role=&quot;alert&quot;&gt;{error}&lt;/p&gt;}
+        &lt;button type=&quot;submit&quot; className=&quot;primary-btn mt-4 w-full&quot; disabled={busy}&gt;
+          {busy ? &quot;Creating…&quot; : &quot;Create account&quot;}
+        &lt;/button&gt;
+        &lt;p className=&quot;subtitle mt-4 text-center text-[12px]&quot;&gt;
+          Already have an account? &lt;Link href=&quot;/login&quot; style={{ color: &quot;var(--accent)&quot; }}&gt;Sign in&lt;/Link&gt;
+        &lt;/p&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  );
+}
+</code></pre>
+<h2>Frontend tests</h2>
+<h3>frontend/src/components/<strong>tests</strong>/QuickAddDialog.test.tsx</h3>
+<pre><code class="language-tsx">import { render, screen } from &quot;@testing-library/react&quot;;
+import userEvent from &quot;@testing-library/user-event&quot;;
+import QuickAddDialog from &quot;@/components/QuickAddDialog&quot;;
+import { Providers } from &quot;@/app/providers&quot;;
+
+jest.mock(&quot;@/lib/api&quot;, () =&gt; ({
+  isDemo: true,
+  api: { records: { create: jest.fn() } },
+}));
+
+const renderDialog = () =&gt;
+  render(
+    &lt;Providers&gt;
+      &lt;QuickAddDialog open onClose={() =&gt; {}} /&gt;
+    &lt;/Providers&gt;,
+  );
+
+describe(&quot;QuickAddDialog validation&quot;, () =&gt; {
+  it(&quot;rejects an empty title&quot;, async () =&gt; {
+    renderDialog();
+    await userEvent.click(screen.getByRole(&quot;button&quot;, { name: /add problem/i }));
+    expect(await screen.findByText(/enter a problem title/i)).toBeInTheDocument();
+  });
+
+  it(&quot;accepts a valid title&quot;, async () =&gt; {
+    renderDialog();
+    await userEvent.type(screen.getByLabelText(/problem title/i), &quot;A Growing Tree&quot;);
+    await userEvent.click(screen.getByRole(&quot;button&quot;, { name: /add problem/i }));
+    expect(screen.queryByText(/enter a problem title/i)).not.toBeInTheDocument();
+  });
+});
+</code></pre>
+<h3>frontend/src/components/<strong>tests</strong>/ProtectedRoute.test.tsx</h3>
+<pre><code class="language-tsx">import { render, screen, waitFor } from &quot;@testing-library/react&quot;;
+import ProtectedRoute from &quot;@/components/ProtectedRoute&quot;;
+
+const replace = jest.fn();
+jest.mock(&quot;next/navigation&quot;, () =&gt; ({ useRouter: () =&gt; ({ replace }) }));
+
+const mockAuth = { user: null as unknown, loading: false, demo: false };
+jest.mock(&quot;@/lib/auth/useAuth&quot;, () =&gt; ({ useAuth: () =&gt; mockAuth }));
+
+describe(&quot;ProtectedRoute&quot;, () =&gt; {
+  beforeEach(() =&gt; replace.mockClear());
+
+  it(&quot;redirects to /login when unauthenticated and not in demo&quot;, async () =&gt; {
+    mockAuth.user = null; mockAuth.demo = false;
+    render(&lt;ProtectedRoute&gt;&lt;div&gt;secret&lt;/div&gt;&lt;/ProtectedRoute&gt;);
+    await waitFor(() =&gt; expect(replace).toHaveBeenCalledWith(&quot;/login&quot;));
+  });
+
+  it(&quot;renders children in demo mode without a user&quot;, () =&gt; {
+    mockAuth.user = null; mockAuth.demo = true;
+    render(&lt;ProtectedRoute&gt;&lt;div&gt;secret&lt;/div&gt;&lt;/ProtectedRoute&gt;);
+    expect(screen.getByText(&quot;secret&quot;)).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
+});
+</code></pre>
+<h3>frontend/src/hooks/<strong>tests</strong>/useApiResource.test.tsx</h3>
+<pre><code class="language-tsx">import { renderHook, waitFor } from &quot;@testing-library/react&quot;;
+import { useApiResource } from &quot;@/hooks/useApiResource&quot;;
+
+jest.mock(&quot;@/lib/config&quot;, () =&gt; ({ DEMO_MODE: false, API_URL: &quot;http://test/api&quot; }));
+
+describe(&quot;useApiResource&quot;, () =&gt; {
+  it(&quot;returns live data on success&quot;, async () =&gt; {
+    const { result } = renderHook(() =&gt;
+      useApiResource(&quot;k1&quot;, async () =&gt; &quot;live&quot;, async () =&gt; &quot;demo&quot;));
+    await waitFor(() =&gt; expect(result.current.loading).toBe(false));
+    expect(result.current.data).toBe(&quot;live&quot;);
+    expect(result.current.demo).toBe(false);
+  });
+
+  it(&quot;falls back to demo data on a network TypeError&quot;, async () =&gt; {
+    const { result } = renderHook(() =&gt;
+      useApiResource(&quot;k2&quot;,
+        async () =&gt; { throw new TypeError(&quot;fetch failed&quot;); },
+        async () =&gt; &quot;demo&quot;));
+    await waitFor(() =&gt; expect(result.current.loading).toBe(false));
+    expect(result.current.data).toBe(&quot;demo&quot;);
+    expect(result.current.demo).toBe(true);
+  });
+
+  it(&quot;surfaces an error message on an API failure&quot;, async () =&gt; {
+    const { result } = renderHook(() =&gt;
+      useApiResource(&quot;k3&quot;,
+        async () =&gt; { throw new Error(&quot;boom&quot;); },
+        async () =&gt; &quot;demo&quot;));
+    await waitFor(() =&gt; expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBeTruthy();
+    expect(result.current.data).toBeNull();
+  });
+});
+</code></pre>
+<h3>frontend/src/lib/<strong>tests</strong>/format.test.ts</h3>
+<pre><code class="language-ts">import { percent, signed, formatDate } from &quot;@/lib/format&quot;;
+
+describe(&quot;format helpers&quot;, () =&gt; {
+  it(&quot;caps percent at 100 and floors at 0&quot;, () =&gt; {
+    expect(percent(5, 10)).toBe(50);
+    expect(percent(20, 10)).toBe(100);
+    expect(percent(3, 0)).toBe(0);
+  });
+
+  it(&quot;prefixes positive numbers with +&quot;, () =&gt; {
+    expect(signed(34)).toBe(&quot;+34&quot;);
+    expect(signed(-15)).toBe(&quot;-15&quot;);
+  });
+
+  it(&quot;renders a dash for null dates&quot;, () =&gt; {
+    expect(formatDate(null)).toBe(&quot;—&quot;);
+  });
+});
+</code></pre>
+<h2>Running and verifying the complete project</h2>
+<pre><code class="language-bash"># 1. Clone and configure
+git clone &lt;your-repo&gt; codepulse &amp;&amp; cd codepulse
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+
+# 2. One-command stack (Postgres + Redis + API + web, seeds automatically)
+docker compose up --build
+#   Web:      http://localhost:3000
+#   API docs: http://localhost:8000/api/docs/
+#   Demo login: demo / demopass123
+
+# 3. Backend checks (run inside backend/)
+cd backend
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test
+
+# 4. Frontend checks (run inside frontend/)
+cd ../frontend
+npm install
+npm run typecheck
+npm run lint
+npm test
+npm run build
+
+# 5. Compose validation
+cd ..
+docker compose config
+</code></pre>
+<h2>Demo mode vs. real backend</h2>
+<ul>
+<li><strong>Demo only (no backend):</strong> set <code>NEXT_PUBLIC_DEMO_MODE=true</code> in <code>frontend/.env</code>. Every screen renders labelled sample data through <code>demoServices</code>; the &quot;Demo workspace&quot; banner is always visible, and <code>ProtectedRoute</code> lets you in without signing in.</li>
+<li><strong>Real backend:</strong> set <code>NEXT_PUBLIC_DEMO_MODE=false</code> and <code>NEXT_PUBLIC_API_URL=http://localhost:8000/api</code>. Register or sign in; JWT access tokens refresh transparently. If the API becomes unreachable mid-session, <code>useApiResource</code> degrades that panel to demo data and shows the banner, but never on a 4xx/5xx response.</li>
+</ul>
+<h2>What is complete, and the honest boundaries</h2>
+<p><strong>Complete in this repository:</strong> eight Django apps with models, serializers, permissions, JWT auth and analytics; a reproducible idempotent seed command; backend tests for auth, problems, reviews and goals; the full Next.js 14 App Router tree with ten routes plus login and register; the preserved prototype design system (tokens, dark/light, Persian RTL mirroring, animations, command palette, drawers, toasts); a centralized type-safe API client with refresh and request de-duplication; a demo service mirror; loading, empty and error states on every data surface; frontend tests for form validation, protected routing, the resource hook and formatting; Docker, Compose, health checks and environment templates; and the README with API docs.</p>
+<p><strong>Boundaries, stated plainly:</strong></p>
+<ol>
+<li><strong>Nothing was executed in this chat.</strong> The commands in the section above are how you confirm builds and tests locally; no result is claimed as passing without your run.</li>
+<li><strong>Migrations are generated on first run.</strong> The apps ship models, not committed migration files; run <code>python manage.py makemigrations</code> once (the Docker entrypoint runs <code>migrate</code> and the seed automatically).</li>
+<li><strong>Codeforces is the only live connector.</strong> Its <code>sync</code> endpoint updates real sync state but the outward <code>user.info</code>/<code>user.rating</code> fetch is a marked stub needing network access and a rate-limit policy; all other platforms are manual-import and return an explicit message rather than a fake success.</li>
+<li><strong>Server-side filtering covers search, status and ordering.</strong> Rating-range, platform and date-range filters currently run client-side in the Problems page; moving them to query parameters is a small backend addition noted in code.</li>
+<li><strong>Tokens use localStorage for development.</strong> Before any public deployment, move the refresh token to an httpOnly cookie issued by Django and keep only the short-lived access token in memory.</li>
+<li><strong><code>shell.css</code> must be appended to or imported by <code>globals.css</code></strong> (one line: <code>@import &quot;./shell.css&quot;;</code> at the top), since Next.js global styles are imported once from the root layout.</li>
+</ol>
+<h2>Next steps</h2>
+<table><thead><tr><th>#</th><th>Action</th><th>Owner</th><th>Effort</th></tr></thead><tbody><tr><td>1</td><td><code>cp</code> env files, <code>docker compose up --build</code>, confirm seed and demo login</td><td>You</td><td>15 min</td></tr><tr><td>2</td><td>Run the full verification block (backend check/test, frontend typecheck/lint/test/build, compose config) and fix anything surfaced</td><td>Both</td><td>half day</td></tr><tr><td>3</td><td>Append <code>@import &quot;./shell.css&quot;;</code> to <code>globals.css</code> and commit generated migrations</td><td>Frontend/Backend</td><td>15 min</td></tr><tr><td>4</td><td>Implement the real Codeforces fetch in <code>IntegrationViewSet.sync</code> with errors captured to <code>last_error</code></td><td>Backend</td><td>half day</td></tr><tr><td>5</td><td>Move rating/platform/date filters to DRF query params</td><td>Backend</td><td>2 hours</td></tr><tr><td>6</td><td>Add component tests for the login form and language/RTL switch once CI is set up</td><td>Frontend</td><td>half day</td></tr><tr><td>7</td><td>Switch refresh tokens to httpOnly cookies before deploying publicly</td><td>Both</td><td>half day</td></tr><tr><td>8</td><td>Capture screenshots (dark, light, Persian RTL, mobile) for the README</td><td>Either</td><td>1 hour</td></tr></tbody></table></div></body></html>

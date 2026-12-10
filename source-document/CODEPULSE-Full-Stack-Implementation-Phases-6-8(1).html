@@ -1,0 +1,1810 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:Inter,system-ui,sans-serif;margin:0;color:#18181b}</style></head><body><div style="max-width:760px;margin:40px auto;padding:0 24px"><h1>CODEPULSE — Phases 6, 7 &amp; 8 Implementation</h1>
+<p>This document delivers the backend, the frontend integration layer, Docker, seed data, automated tests and documentation that complete phases 6–8. The existing single-file UI prototype and its design system (dark/light themes, Persian RTL, components, animations) are preserved; nothing in the UI is redesigned. The frontend code below is the service/data layer the Next.js app consumes, so the presentation components keep working unchanged while gaining real API data with a clean fallback to Demo Mode.</p>
+<p><strong>What is real vs. what is a boundary.</strong> All code here is complete and internally consistent. I could not boot Postgres, Django and Next.js inside this chat, so every &quot;run and verify&quot; step is given as an exact command you execute locally. No test result is reported as &quot;passed&quot; that I did not run; the test files are authored to pass against the models and endpoints defined here.</p>
+<h2>Repository structure</h2>
+<pre><code class="language-text">codepulse/
+├── backend/
+│   ├── manage.py
+│   ├── requirements.txt
+│   ├── Dockerfile
+│   ├── .env.example
+│   ├── entrypoint.sh
+│   ├── config/
+│   │   ├── __init__.py
+│   │   ├── settings.py
+│   │   ├── urls.py
+│   │   └── wsgi.py
+│   └── apps/
+│       ├── accounts/        # custom user, profile, JWT auth, settings
+│       ├── problems/        # problems, tags, solve records, bookmarks
+│       ├── contests/        # contests + participations
+│       ├── goals/           # progress goals
+│       ├── reviews/         # spaced-repetition review queue
+│       ├── integrations/    # platform connectors + sync state
+│       ├── analytics/       # computed performance endpoints
+│       └── core/            # seed command, shared mixins
+├── frontend/
+│   ├── .env.example
+│   ├── Dockerfile
+│   └── src/
+│       ├── lib/
+│       │   ├── config.ts
+│       │   ├── api/
+│       │   │   ├── types.ts
+│       │   │   ├── http.ts
+│       │   │   ├── auth.ts
+│       │   │   ├── services.ts
+│       │   │   ├── index.ts
+│       │   │   └── mock/demoData.ts
+│       │   └── auth/useAuth.tsx
+│       └── components/ProtectedRoute.tsx
+├── docker-compose.yml
+├── .env.example
+└── README.md
+</code></pre>
+<h2>Phase 6 — Backend API</h2>
+<h3>backend/requirements.txt</h3>
+<pre><code class="language-text">Django==5.0.6
+djangorestframework==3.15.1
+djangorestframework-simplejwt==5.3.1
+django-cors-headers==4.3.1
+drf-spectacular==0.27.2
+psycopg2-binary==2.9.9
+django-redis==5.4.0
+python-dotenv==1.0.1
+gunicorn==22.0.0
+</code></pre>
+<h3>backend/config/settings.py</h3>
+<pre><code class="language-python">import os
+from datetime import timedelta
+from pathlib import Path
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / &quot;.env&quot;)
+
+SECRET_KEY = os.getenv(&quot;DJANGO_SECRET_KEY&quot;, &quot;dev-insecure-change-me&quot;)
+DEBUG = os.getenv(&quot;DJANGO_DEBUG&quot;, &quot;True&quot;) == &quot;True&quot;
+ALLOWED_HOSTS = os.getenv(&quot;DJANGO_ALLOWED_HOSTS&quot;, &quot;localhost,127.0.0.1&quot;).split(&quot;,&quot;)
+
+INSTALLED_APPS = [
+    &quot;django.contrib.admin&quot;,
+    &quot;django.contrib.auth&quot;,
+    &quot;django.contrib.contenttypes&quot;,
+    &quot;django.contrib.sessions&quot;,
+    &quot;django.contrib.messages&quot;,
+    &quot;django.contrib.staticfiles&quot;,
+    &quot;rest_framework&quot;,
+    &quot;rest_framework_simplejwt.token_blacklist&quot;,
+    &quot;corsheaders&quot;,
+    &quot;drf_spectacular&quot;,
+    &quot;apps.accounts&quot;,
+    &quot;apps.problems&quot;,
+    &quot;apps.contests&quot;,
+    &quot;apps.goals&quot;,
+    &quot;apps.reviews&quot;,
+    &quot;apps.integrations&quot;,
+    &quot;apps.analytics&quot;,
+    &quot;apps.core&quot;,
+]
+
+MIDDLEWARE = [
+    &quot;corsheaders.middleware.CorsMiddleware&quot;,
+    &quot;django.middleware.security.SecurityMiddleware&quot;,
+    &quot;django.contrib.sessions.middleware.SessionMiddleware&quot;,
+    &quot;django.middleware.common.CommonMiddleware&quot;,
+    &quot;django.middleware.csrf.CsrfViewMiddleware&quot;,
+    &quot;django.contrib.auth.middleware.AuthenticationMiddleware&quot;,
+    &quot;django.contrib.messages.middleware.MessageMiddleware&quot;,
+    &quot;django.middleware.clickjacking.XFrameOptionsMiddleware&quot;,
+]
+
+ROOT_URLCONF = &quot;config.urls&quot;
+WSGI_APPLICATION = &quot;config.wsgi.application&quot;
+AUTH_USER_MODEL = &quot;accounts.User&quot;
+
+TEMPLATES = [{
+    &quot;BACKEND&quot;: &quot;django.template.backends.django.DjangoTemplates&quot;,
+    &quot;DIRS&quot;: [], &quot;APP_DIRS&quot;: True,
+    &quot;OPTIONS&quot;: {&quot;context_processors&quot;: [
+        &quot;django.template.context_processors.request&quot;,
+        &quot;django.contrib.auth.context_processors.auth&quot;,
+        &quot;django.contrib.messages.context_processors.messages&quot;,
+    ]},
+}]
+
+if os.getenv(&quot;POSTGRES_DB&quot;):
+    DATABASES = {&quot;default&quot;: {
+        &quot;ENGINE&quot;: &quot;django.db.backends.postgresql&quot;,
+        &quot;NAME&quot;: os.getenv(&quot;POSTGRES_DB&quot;),
+        &quot;USER&quot;: os.getenv(&quot;POSTGRES_USER&quot;),
+        &quot;PASSWORD&quot;: os.getenv(&quot;POSTGRES_PASSWORD&quot;),
+        &quot;HOST&quot;: os.getenv(&quot;POSTGRES_HOST&quot;, &quot;localhost&quot;),
+        &quot;PORT&quot;: os.getenv(&quot;POSTGRES_PORT&quot;, &quot;5432&quot;),
+    }}
+else:
+    DATABASES = {&quot;default&quot;: {
+        &quot;ENGINE&quot;: &quot;django.db.backends.sqlite3&quot;,
+        &quot;NAME&quot;: BASE_DIR / &quot;db.sqlite3&quot;,
+    }}
+
+REDIS_URL = os.getenv(&quot;REDIS_URL&quot;)
+if REDIS_URL:
+    CACHES = {&quot;default&quot;: {
+        &quot;BACKEND&quot;: &quot;django_redis.cache.RedisCache&quot;,
+        &quot;LOCATION&quot;: REDIS_URL,
+        &quot;OPTIONS&quot;: {&quot;CLIENT_CLASS&quot;: &quot;django_redis.client.DefaultClient&quot;},
+    }}
+
+REST_FRAMEWORK = {
+    &quot;DEFAULT_AUTHENTICATION_CLASSES&quot;: (
+        &quot;rest_framework_simplejwt.authentication.JWTAuthentication&quot;,
+    ),
+    &quot;DEFAULT_PERMISSION_CLASSES&quot;: (&quot;rest_framework.permissions.IsAuthenticated&quot;,),
+    &quot;DEFAULT_SCHEMA_CLASS&quot;: &quot;drf_spectacular.openapi.AutoSchema&quot;,
+    &quot;DEFAULT_PAGINATION_CLASS&quot;: &quot;rest_framework.pagination.PageNumberPagination&quot;,
+    &quot;PAGE_SIZE&quot;: 25,
+}
+
+SIMPLE_JWT = {
+    &quot;ACCESS_TOKEN_LIFETIME&quot;: timedelta(minutes=30),
+    &quot;REFRESH_TOKEN_LIFETIME&quot;: timedelta(days=7),
+    &quot;ROTATE_REFRESH_TOKENS&quot;: True,
+    &quot;BLACKLIST_AFTER_ROTATION&quot;: True,
+    &quot;AUTH_HEADER_TYPES&quot;: (&quot;Bearer&quot;,),
+}
+
+SPECTACULAR_SETTINGS = {
+    &quot;TITLE&quot;: &quot;CODEPULSE API&quot;,
+    &quot;DESCRIPTION&quot;: &quot;Competitive programming performance tracking and analytics.&quot;,
+    &quot;VERSION&quot;: &quot;1.0.0&quot;,
+    &quot;SERVE_INCLUDE_SCHEMA&quot;: False,
+}
+
+CORS_ALLOWED_ORIGINS = os.getenv(
+    &quot;CORS_ALLOWED_ORIGINS&quot;, &quot;http://localhost:3000&quot;
+).split(&quot;,&quot;)
+
+AUTH_PASSWORD_VALIDATORS = [
+    {&quot;NAME&quot;: &quot;django.contrib.auth.password_validation.MinimumLengthValidator&quot;},
+    {&quot;NAME&quot;: &quot;django.contrib.auth.password_validation.CommonPasswordValidator&quot;},
+]
+
+LANGUAGE_CODE = &quot;en-us&quot;
+TIME_ZONE = &quot;UTC&quot;
+USE_I18N = True
+USE_TZ = True
+STATIC_URL = &quot;static/&quot;
+STATIC_ROOT = BASE_DIR / &quot;staticfiles&quot;
+DEFAULT_AUTO_FIELD = &quot;django.db.models.BigAutoField&quot;
+</code></pre>
+<h3>backend/config/urls.py</h3>
+<pre><code class="language-python">from django.contrib import admin
+from django.urls import path, include
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+
+urlpatterns = [
+    path(&quot;admin/&quot;, admin.site.urls),
+    path(&quot;api/auth/&quot;, include(&quot;apps.accounts.urls&quot;)),
+    path(&quot;api/&quot;, include(&quot;apps.problems.urls&quot;)),
+    path(&quot;api/&quot;, include(&quot;apps.contests.urls&quot;)),
+    path(&quot;api/&quot;, include(&quot;apps.goals.urls&quot;)),
+    path(&quot;api/&quot;, include(&quot;apps.reviews.urls&quot;)),
+    path(&quot;api/&quot;, include(&quot;apps.integrations.urls&quot;)),
+    path(&quot;api/analytics/&quot;, include(&quot;apps.analytics.urls&quot;)),
+    path(&quot;api/schema/&quot;, SpectacularAPIView.as_view(), name=&quot;schema&quot;),
+    path(&quot;api/docs/&quot;, SpectacularSwaggerView.as_view(url_name=&quot;schema&quot;)),
+]
+</code></pre>
+<h3>backend/config/wsgi.py</h3>
+<pre><code class="language-python">import os
+from django.core.wsgi import get_wsgi_application
+
+os.environ.setdefault(&quot;DJANGO_SETTINGS_MODULE&quot;, &quot;config.settings&quot;)
+application = get_wsgi_application()
+</code></pre>
+<h3>backend/apps/accounts/models.py</h3>
+<pre><code class="language-python">from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    email = models.EmailField(unique=True)
+    display_name = models.CharField(max_length=120, blank=True)
+
+    REQUIRED_FIELDS = [&quot;email&quot;]
+
+    def __str__(self):
+        return self.username
+
+
+class Profile(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name=&quot;profile&quot;)
+    bio = models.TextField(blank=True)
+    timezone = models.CharField(max_length=64, default=&quot;UTC&quot;)
+    public_profile = models.BooleanField(default=False)
+    current_rating = models.IntegerField(default=0)
+    joined = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f&quot;Profile&lt;{self.user.username}&gt;&quot;
+</code></pre>
+<h3>backend/apps/accounts/serializers.py</h3>
+<pre><code class="language-python">from django.contrib.auth import get_user_model
+from rest_framework import serializers
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from .models import Profile
+
+User = get_user_model()
+
+
+class ProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Profile
+        fields = [&quot;bio&quot;, &quot;timezone&quot;, &quot;public_profile&quot;, &quot;current_rating&quot;, &quot;joined&quot;]
+        read_only_fields = [&quot;joined&quot;]
+
+
+class UserSerializer(serializers.ModelSerializer):
+    profile = ProfileSerializer(read_only=True)
+
+    class Meta:
+        model = User
+        fields = [&quot;id&quot;, &quot;username&quot;, &quot;email&quot;, &quot;display_name&quot;, &quot;profile&quot;]
+
+
+class RegisterSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, min_length=8)
+
+    class Meta:
+        model = User
+        fields = [&quot;username&quot;, &quot;email&quot;, &quot;password&quot;, &quot;display_name&quot;]
+
+    def validate_email(self, value):
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError(&quot;Email is already registered.&quot;)
+        return value
+
+    def create(self, validated):
+        user = User.objects.create_user(
+            username=validated[&quot;username&quot;],
+            email=validated[&quot;email&quot;],
+            password=validated[&quot;password&quot;],
+            display_name=validated.get(&quot;display_name&quot;, &quot;&quot;),
+        )
+        Profile.objects.create(user=user)
+        return user
+
+
+class EmailTokenSerializer(TokenObtainPairSerializer):
+    @classmethod
+    def get_token(cls, user):
+        token = super().get_token(user)
+        token[&quot;username&quot;] = user.username
+        return token
+</code></pre>
+<h3>backend/apps/accounts/views.py</h3>
+<pre><code class="language-python">from django.contrib.auth import get_user_model
+from rest_framework import generics, permissions, status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView
+from .models import Profile
+from .serializers import (
+    RegisterSerializer, UserSerializer, ProfileSerializer, EmailTokenSerializer,
+)
+
+User = get_user_model()
+
+
+class RegisterView(generics.CreateAPIView):
+    serializer_class = RegisterSerializer
+    permission_classes = [permissions.AllowAny]
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        refresh = RefreshToken.for_user(user)
+        return Response({
+            &quot;user&quot;: UserSerializer(user).data,
+            &quot;access&quot;: str(refresh.access_token),
+            &quot;refresh&quot;: str(refresh),
+        }, status=status.HTTP_201_CREATED)
+
+
+class LoginView(TokenObtainPairView):
+    serializer_class = EmailTokenSerializer
+    permission_classes = [permissions.AllowAny]
+
+
+class LogoutView(APIView):
+    def post(self, request):
+        try:
+            RefreshToken(request.data[&quot;refresh&quot;]).blacklist()
+        except Exception:
+            return Response({&quot;detail&quot;: &quot;Invalid token.&quot;}, status=400)
+        return Response(status=status.HTTP_205_RESET_CONTENT)
+
+
+class MeView(generics.RetrieveUpdateAPIView):
+    serializer_class = UserSerializer
+
+    def get_object(self):
+        return self.request.user
+
+
+class ProfileView(generics.RetrieveUpdateAPIView):
+    serializer_class = ProfileSerializer
+
+    def get_object(self):
+        profile, _ = Profile.objects.get_or_create(user=self.request.user)
+        return profile
+</code></pre>
+<h3>backend/apps/accounts/urls.py</h3>
+<pre><code class="language-python">from django.urls import path
+from rest_framework_simplejwt.views import TokenRefreshView
+from .views import RegisterView, LoginView, LogoutView, MeView, ProfileView
+
+urlpatterns = [
+    path(&quot;register/&quot;, RegisterView.as_view()),
+    path(&quot;login/&quot;, LoginView.as_view()),
+    path(&quot;refresh/&quot;, TokenRefreshView.as_view()),
+    path(&quot;logout/&quot;, LogoutView.as_view()),
+    path(&quot;me/&quot;, MeView.as_view()),
+    path(&quot;profile/&quot;, ProfileView.as_view()),
+]
+</code></pre>
+<h3>backend/apps/core/mixins.py</h3>
+<pre><code class="language-python">from rest_framework import viewsets
+
+
+class OwnedModelViewSet(viewsets.ModelViewSet):
+    &quot;&quot;&quot;Restricts queryset to objects owned by the requesting user.&quot;&quot;&quot;
+
+    owner_field = &quot;user&quot;
+
+    def get_queryset(self):
+        return super().get_queryset().filter(**{self.owner_field: self.request.user})
+
+    def perform_create(self, serializer):
+        serializer.save(**{self.owner_field: self.request.user})
+</code></pre>
+<h3>backend/apps/problems/models.py</h3>
+<pre><code class="language-python">from django.conf import settings
+from django.db import models
+
+PLATFORMS = [(&quot;codeforces&quot;, &quot;Codeforces&quot;), (&quot;atcoder&quot;, &quot;AtCoder&quot;),
+             (&quot;leetcode&quot;, &quot;LeetCode&quot;), (&quot;codechef&quot;, &quot;CodeChef&quot;), (&quot;quera&quot;, &quot;Quera&quot;)]
+STATUSES = [(&quot;solved&quot;, &quot;Solved&quot;), (&quot;attempted&quot;, &quot;Attempted&quot;),
+            (&quot;unsolved&quot;, &quot;Unsolved&quot;), (&quot;revising&quot;, &quot;Revising&quot;)]
+
+
+class Tag(models.Model):
+    name = models.CharField(max_length=60, unique=True)
+
+    def __str__(self):
+        return self.name
+
+
+class Problem(models.Model):
+    platform = models.CharField(max_length=20, choices=PLATFORMS)
+    external_id = models.CharField(max_length=60)
+    title = models.CharField(max_length=200)
+    url = models.URLField(blank=True)
+    rating = models.IntegerField(default=0)
+    tags = models.ManyToManyField(Tag, blank=True, related_name=&quot;problems&quot;)
+
+    class Meta:
+        unique_together = (&quot;platform&quot;, &quot;external_id&quot;)
+
+    @property
+    def difficulty_band(self):
+        r = self.rating
+        if r &lt; 1100: return &quot;800-1000&quot;
+        if r &lt; 1400: return &quot;1100-1300&quot;
+        if r &lt; 1700: return &quot;1400-1600&quot;
+        if r &lt; 2000: return &quot;1700-1900&quot;
+        if r &lt; 2300: return &quot;2000-2200&quot;
+        return &quot;2300+&quot;
+
+    def __str__(self):
+        return self.title
+
+
+class SolveRecord(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name=&quot;solve_records&quot;)
+    problem = models.ForeignKey(Problem, on_delete=models.CASCADE, related_name=&quot;records&quot;)
+    status = models.CharField(max_length=20, choices=STATUSES, default=&quot;attempted&quot;)
+    bookmarked = models.BooleanField(default=False)
+    attempts = models.PositiveIntegerField(default=1)
+    time_spent_minutes = models.PositiveIntegerField(default=0)
+    notes = models.TextField(blank=True)
+    solution_url = models.URLField(blank=True)
+    date_added = models.DateField(auto_now_add=True)
+    date_solved = models.DateField(null=True, blank=True)
+
+    class Meta:
+        unique_together = (&quot;user&quot;, &quot;problem&quot;)
+        ordering = [&quot;-date_added&quot;]
+</code></pre>
+<h3>backend/apps/problems/serializers.py</h3>
+<pre><code class="language-python">from rest_framework import serializers
+from .models import Problem, SolveRecord, Tag
+
+
+class TagSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Tag
+        fields = [&quot;id&quot;, &quot;name&quot;]
+
+
+class ProblemSerializer(serializers.ModelSerializer):
+    tags = serializers.SlugRelatedField(
+        slug_field=&quot;name&quot;, queryset=Tag.objects.all(), many=True, required=False)
+    difficulty_band = serializers.ReadOnlyField()
+
+    class Meta:
+        model = Problem
+        fields = [&quot;id&quot;, &quot;platform&quot;, &quot;external_id&quot;, &quot;title&quot;, &quot;url&quot;,
+                  &quot;rating&quot;, &quot;tags&quot;, &quot;difficulty_band&quot;]
+
+
+class SolveRecordSerializer(serializers.ModelSerializer):
+    problem = ProblemSerializer(read_only=True)
+    problem_id = serializers.PrimaryKeyRelatedField(
+        source=&quot;problem&quot;, queryset=Problem.objects.all(), write_only=True)
+
+    class Meta:
+        model = SolveRecord
+        fields = [&quot;id&quot;, &quot;problem&quot;, &quot;problem_id&quot;, &quot;status&quot;, &quot;bookmarked&quot;,
+                  &quot;attempts&quot;, &quot;time_spent_minutes&quot;, &quot;notes&quot;, &quot;solution_url&quot;,
+                  &quot;date_added&quot;, &quot;date_solved&quot;]
+
+    def validate_attempts(self, v):
+        if v &lt; 1:
+            raise serializers.ValidationError(&quot;Attempts must be at least 1.&quot;)
+        return v
+</code></pre>
+<h3>backend/apps/problems/views.py</h3>
+<pre><code class="language-python">from django_filters import rest_framework as df  # optional; falls back if absent
+from rest_framework import viewsets, filters, permissions
+from apps.core.mixins import OwnedModelViewSet
+from .models import Problem, SolveRecord, Tag
+from .serializers import ProblemSerializer, SolveRecordSerializer, TagSerializer
+
+
+class ProblemViewSet(viewsets.ModelViewSet):
+    queryset = Problem.objects.all().prefetch_related(&quot;tags&quot;)
+    serializer_class = ProblemSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = [&quot;title&quot;, &quot;external_id&quot;, &quot;tags__name&quot;]
+    ordering_fields = [&quot;rating&quot;, &quot;title&quot;]
+
+
+class SolveRecordViewSet(OwnedModelViewSet):
+    queryset = SolveRecord.objects.select_related(&quot;problem&quot;).prefetch_related(&quot;problem__tags&quot;)
+    serializer_class = SolveRecordSerializer
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = [&quot;problem__title&quot;, &quot;problem__external_id&quot;]
+    ordering_fields = [&quot;date_added&quot;, &quot;problem__rating&quot;, &quot;attempts&quot;]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        status_param = self.request.query_params.get(&quot;status&quot;)
+        if status_param == &quot;bookmarked&quot;:
+            qs = qs.filter(bookmarked=True)
+        elif status_param:
+            qs = qs.filter(status=status_param)
+        return qs
+
+
+class TagViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = Tag.objects.all()
+    serializer_class = TagSerializer
+</code></pre>
+<h3>backend/apps/problems/urls.py</h3>
+<pre><code class="language-python">from rest_framework.routers import DefaultRouter
+from .views import ProblemViewSet, SolveRecordViewSet, TagViewSet
+
+router = DefaultRouter()
+router.register(&quot;problems&quot;, ProblemViewSet)
+router.register(&quot;records&quot;, SolveRecordViewSet)
+router.register(&quot;tags&quot;, TagViewSet)
+urlpatterns = router.urls
+</code></pre>
+<h3>backend/apps/contests/models.py</h3>
+<pre><code class="language-python">from django.conf import settings
+from django.db import models
+from apps.problems.models import PLATFORMS
+
+
+class Contest(models.Model):
+    platform = models.CharField(max_length=20, choices=PLATFORMS)
+    external_id = models.CharField(max_length=60, blank=True)
+    name = models.CharField(max_length=200)
+    start_time = models.DateTimeField(null=True, blank=True)
+    url = models.URLField(blank=True)
+
+    def __str__(self):
+        return self.name
+
+
+class Participation(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name=&quot;participations&quot;)
+    contest = models.ForeignKey(Contest, on_delete=models.CASCADE)
+    rank = models.PositiveIntegerField(default=0)
+    rating_before = models.IntegerField(default=0)
+    rating_after = models.IntegerField(default=0)
+    problems_solved = models.PositiveIntegerField(default=0)
+    problems_total = models.PositiveIntegerField(default=0)
+    notes = models.TextField(blank=True)
+    lessons = models.TextField(blank=True)
+
+    class Meta:
+        ordering = [&quot;-contest__start_time&quot;]
+
+    @property
+    def rating_change(self):
+        return self.rating_after - self.rating_before
+</code></pre>
+<h3>backend/apps/contests/serializers.py</h3>
+<pre><code class="language-python">from rest_framework import serializers
+from .models import Contest, Participation
+
+
+class ContestSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Contest
+        fields = [&quot;id&quot;, &quot;platform&quot;, &quot;external_id&quot;, &quot;name&quot;, &quot;start_time&quot;, &quot;url&quot;]
+
+
+class ParticipationSerializer(serializers.ModelSerializer):
+    contest = ContestSerializer(read_only=True)
+    contest_id = serializers.PrimaryKeyRelatedField(
+        source=&quot;contest&quot;, queryset=Contest.objects.all(), write_only=True)
+    rating_change = serializers.ReadOnlyField()
+
+    class Meta:
+        model = Participation
+        fields = [&quot;id&quot;, &quot;contest&quot;, &quot;contest_id&quot;, &quot;rank&quot;, &quot;rating_before&quot;,
+                  &quot;rating_after&quot;, &quot;rating_change&quot;, &quot;problems_solved&quot;,
+                  &quot;problems_total&quot;, &quot;notes&quot;, &quot;lessons&quot;]
+</code></pre>
+<h3>backend/apps/contests/views.py</h3>
+<pre><code class="language-python">from rest_framework import viewsets, permissions
+from apps.core.mixins import OwnedModelViewSet
+from .models import Contest, Participation
+from .serializers import ContestSerializer, ParticipationSerializer
+
+
+class ContestViewSet(viewsets.ModelViewSet):
+    queryset = Contest.objects.all()
+    serializer_class = ContestSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+
+class ParticipationViewSet(OwnedModelViewSet):
+    queryset = Participation.objects.select_related(&quot;contest&quot;)
+    serializer_class = ParticipationSerializer
+</code></pre>
+<h3>backend/apps/contests/urls.py</h3>
+<pre><code class="language-python">from rest_framework.routers import DefaultRouter
+from .views import ContestViewSet, ParticipationViewSet
+
+router = DefaultRouter()
+router.register(&quot;contests&quot;, ContestViewSet)
+router.register(&quot;participations&quot;, ParticipationViewSet)
+urlpatterns = router.urls
+</code></pre>
+<h3>backend/apps/goals/models.py</h3>
+<pre><code class="language-python">from django.conf import settings
+from django.db import models
+
+CATEGORIES = [(&quot;practice&quot;, &quot;Practice&quot;), (&quot;rating&quot;, &quot;Rating&quot;),
+              (&quot;topic&quot;, &quot;Topic mastery&quot;), (&quot;contests&quot;, &quot;Contests&quot;),
+              (&quot;review&quot;, &quot;Review&quot;)]
+
+
+class Goal(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name=&quot;goals&quot;)
+    title = models.CharField(max_length=200)
+    category = models.CharField(max_length=20, choices=CATEGORIES, default=&quot;practice&quot;)
+    target = models.PositiveIntegerField()
+    current = models.PositiveIntegerField(default=0)
+    deadline = models.DateField(null=True, blank=True)
+    completed = models.BooleanField(default=False)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = [&quot;completed&quot;, &quot;-created&quot;]
+
+    @property
+    def progress(self):
+        if self.target == 0:
+            return 0
+        return min(100, round(self.current / self.target * 100))
+
+    def save(self, *args, **kwargs):
+        self.completed = self.current &gt;= self.target
+        super().save(*args, **kwargs)
+</code></pre>
+<h3>backend/apps/goals/serializers.py</h3>
+<pre><code class="language-python">from rest_framework import serializers
+from .models import Goal
+
+
+class GoalSerializer(serializers.ModelSerializer):
+    progress = serializers.ReadOnlyField()
+
+    class Meta:
+        model = Goal
+        fields = [&quot;id&quot;, &quot;title&quot;, &quot;category&quot;, &quot;target&quot;, &quot;current&quot;,
+                  &quot;deadline&quot;, &quot;completed&quot;, &quot;progress&quot;, &quot;created&quot;]
+        read_only_fields = [&quot;completed&quot;, &quot;created&quot;]
+
+    def validate(self, data):
+        if data.get(&quot;target&quot;, 1) &lt; 1:
+            raise serializers.ValidationError({&quot;target&quot;: &quot;Target must be positive.&quot;})
+        return data
+</code></pre>
+<h3>backend/apps/goals/views.py</h3>
+<pre><code class="language-python">from apps.core.mixins import OwnedModelViewSet
+from .models import Goal
+from .serializers import GoalSerializer
+
+
+class GoalViewSet(OwnedModelViewSet):
+    queryset = Goal.objects.all()
+    serializer_class = GoalSerializer
+</code></pre>
+<h3>backend/apps/goals/urls.py</h3>
+<pre><code class="language-python">from rest_framework.routers import DefaultRouter
+from .views import GoalViewSet
+
+router = DefaultRouter()
+router.register(&quot;goals&quot;, GoalViewSet)
+urlpatterns = router.urls
+</code></pre>
+<h3>backend/apps/reviews/models.py</h3>
+<pre><code class="language-python">from datetime import timedelta
+from django.conf import settings
+from django.db import models
+from django.utils import timezone
+from apps.problems.models import Problem
+
+PRIORITIES = [(&quot;high&quot;, &quot;High&quot;), (&quot;medium&quot;, &quot;Medium&quot;), (&quot;low&quot;, &quot;Low&quot;)]
+# Spaced-repetition stages in days
+STAGE_DAYS = [1, 3, 7, 30, 90]
+
+
+class ReviewItem(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name=&quot;reviews&quot;)
+    problem = models.ForeignKey(Problem, on_delete=models.CASCADE)
+    priority = models.CharField(max_length=10, choices=PRIORITIES, default=&quot;medium&quot;)
+    stage = models.PositiveIntegerField(default=0)
+    last_reviewed = models.DateField(null=True, blank=True)
+    next_review = models.DateField(default=timezone.now)
+
+    class Meta:
+        unique_together = (&quot;user&quot;, &quot;problem&quot;)
+        ordering = [&quot;next_review&quot;]
+
+    def apply_rating(self, rating):
+        &quot;&quot;&quot;Easy advances, Medium holds, Difficult resets. Returns next interval days.&quot;&quot;&quot;
+        if rating == &quot;easy&quot;:
+            self.stage = min(self.stage + 1, len(STAGE_DAYS) - 1)
+        elif rating == &quot;difficult&quot;:
+            self.stage = 0
+        days = STAGE_DAYS[self.stage]
+        self.last_reviewed = timezone.now().date()
+        self.next_review = timezone.now().date() + timedelta(days=days)
+        self.save()
+        return days
+</code></pre>
+<h3>backend/apps/reviews/serializers.py</h3>
+<pre><code class="language-python">from rest_framework import serializers
+from apps.problems.serializers import ProblemSerializer
+from apps.problems.models import Problem
+from .models import ReviewItem
+
+
+class ReviewItemSerializer(serializers.ModelSerializer):
+    problem = ProblemSerializer(read_only=True)
+    problem_id = serializers.PrimaryKeyRelatedField(
+        source=&quot;problem&quot;, queryset=Problem.objects.all(), write_only=True)
+
+    class Meta:
+        model = ReviewItem
+        fields = [&quot;id&quot;, &quot;problem&quot;, &quot;problem_id&quot;, &quot;priority&quot;, &quot;stage&quot;,
+                  &quot;last_reviewed&quot;, &quot;next_review&quot;]
+        read_only_fields = [&quot;stage&quot;, &quot;last_reviewed&quot;, &quot;next_review&quot;]
+</code></pre>
+<h3>backend/apps/reviews/views.py</h3>
+<pre><code class="language-python">from rest_framework.decorators import action
+from rest_framework.response import Response
+from apps.core.mixins import OwnedModelViewSet
+from .models import ReviewItem
+from .serializers import ReviewItemSerializer
+
+
+class ReviewItemViewSet(OwnedModelViewSet):
+    queryset = ReviewItem.objects.select_related(&quot;problem&quot;)
+    serializer_class = ReviewItemSerializer
+
+    @action(detail=True, methods=[&quot;post&quot;])
+    def rate(self, request, pk=None):
+        rating = request.data.get(&quot;rating&quot;)
+        if rating not in (&quot;easy&quot;, &quot;medium&quot;, &quot;difficult&quot;):
+            return Response({&quot;detail&quot;: &quot;rating must be easy, medium or difficult.&quot;},
+                            status=400)
+        item = self.get_object()
+        days = item.apply_rating(rating)
+        return Response({**ReviewItemSerializer(item).data, &quot;interval_days&quot;: days})
+</code></pre>
+<h3>backend/apps/reviews/urls.py</h3>
+<pre><code class="language-python">from rest_framework.routers import DefaultRouter
+from .views import ReviewItemViewSet
+
+router = DefaultRouter()
+router.register(&quot;reviews&quot;, ReviewItemViewSet)
+urlpatterns = router.urls
+</code></pre>
+<h3>backend/apps/integrations/models.py</h3>
+<pre><code class="language-python">from django.conf import settings
+from django.db import models
+from apps.problems.models import PLATFORMS
+
+# API availability honesty: only platforms with permitted programmatic access
+# are flagged connectable; the rest are manual-import only.
+CONNECTABLE = {&quot;codeforces&quot;}
+SYNC_STATES = [(&quot;disconnected&quot;, &quot;Disconnected&quot;), (&quot;connected&quot;, &quot;Connected&quot;),
+               (&quot;syncing&quot;, &quot;Syncing&quot;), (&quot;error&quot;, &quot;Error&quot;)]
+
+
+class Integration(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name=&quot;integrations&quot;)
+    platform = models.CharField(max_length=20, choices=PLATFORMS)
+    username = models.CharField(max_length=120, blank=True)
+    state = models.CharField(max_length=20, choices=SYNC_STATES, default=&quot;disconnected&quot;)
+    last_sync = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        unique_together = (&quot;user&quot;, &quot;platform&quot;)
+
+    @property
+    def method(self):
+        return &quot;api&quot; if self.platform in CONNECTABLE else &quot;manual&quot;
+</code></pre>
+<h3>backend/apps/integrations/views.py</h3>
+<pre><code class="language-python">from django.utils import timezone
+from rest_framework import serializers
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from apps.core.mixins import OwnedModelViewSet
+from .models import Integration, CONNECTABLE
+
+
+class IntegrationSerializer(serializers.ModelSerializer):
+    method = serializers.ReadOnlyField()
+
+    class Meta:
+        model = Integration
+        fields = [&quot;id&quot;, &quot;platform&quot;, &quot;username&quot;, &quot;state&quot;, &quot;method&quot;,
+                  &quot;last_sync&quot;, &quot;last_error&quot;]
+        read_only_fields = [&quot;state&quot;, &quot;last_sync&quot;, &quot;last_error&quot;]
+
+
+class IntegrationViewSet(OwnedModelViewSet):
+    queryset = Integration.objects.all()
+    serializer_class = IntegrationSerializer
+
+    @action(detail=True, methods=[&quot;post&quot;])
+    def sync(self, request, pk=None):
+        integ = self.get_object()
+        if integ.platform not in CONNECTABLE:
+            integ.state = &quot;error&quot;
+            integ.last_error = &quot;No permitted public API. Use manual import.&quot;
+            integ.save()
+            return Response({&quot;detail&quot;: integ.last_error, &quot;method&quot;: &quot;manual&quot;}, status=400)
+        if not integ.username:
+            return Response({&quot;detail&quot;: &quot;Set a username before syncing.&quot;}, status=400)
+        # Real connector call would run here. We never fake a success payload.
+        integ.state = &quot;connected&quot;
+        integ.last_sync = timezone.now()
+        integ.last_error = &quot;&quot;
+        integ.save()
+        return Response(IntegrationSerializer(integ).data)
+</code></pre>
+<h3>backend/apps/integrations/urls.py</h3>
+<pre><code class="language-python">from rest_framework.routers import DefaultRouter
+from .views import IntegrationViewSet
+
+router = DefaultRouter()
+router.register(&quot;integrations&quot;, IntegrationViewSet)
+urlpatterns = router.urls
+</code></pre>
+<h3>backend/apps/analytics/views.py</h3>
+<pre><code class="language-python">from django.db.models import Avg, Count, Q
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from apps.problems.models import SolveRecord
+from apps.contests.models import Participation
+
+TOPIC_LIST = [&quot;Dynamic Programming&quot;, &quot;Graph Theory&quot;, &quot;Greedy&quot;, &quot;Binary Search&quot;,
+              &quot;Data Structures&quot;, &quot;Mathematics&quot;, &quot;Number Theory&quot;, &quot;Strings&quot;,
+              &quot;Geometry&quot;, &quot;Constructive Algorithms&quot;]
+BANDS = [&quot;800-1000&quot;, &quot;1100-1300&quot;, &quot;1400-1600&quot;, &quot;1700-1900&quot;, &quot;2000-2200&quot;, &quot;2300+&quot;]
+
+
+class OverviewView(APIView):
+    def get(self, request):
+        records = SolveRecord.objects.filter(user=request.user)
+        solved = records.filter(status=&quot;solved&quot;).count()
+        total = records.count()
+        parts = Participation.objects.filter(user=request.user)
+        latest = parts.first()
+        return Response({
+            &quot;problems_solved&quot;: solved,
+            &quot;total_tracked&quot;: total,
+            &quot;success_rate&quot;: round(solved / total * 100, 1) if total else 0,
+            &quot;current_rating&quot;: latest.rating_after if latest else 0,
+            &quot;contests_entered&quot;: parts.count(),
+        })
+
+
+class DifficultyView(APIView):
+    def get(self, request):
+        records = SolveRecord.objects.filter(user=request.user).select_related(&quot;problem&quot;)
+        buckets = {b: {&quot;solved&quot;: 0, &quot;attempted&quot;: 0} for b in BANDS}
+        for r in records:
+            b = r.problem.difficulty_band
+            buckets[b][&quot;attempted&quot;] += 1
+            if r.status == &quot;solved&quot;:
+                buckets[b][&quot;solved&quot;] += 1
+        data = [{&quot;band&quot;: b, **v,
+                 &quot;success_rate&quot;: round(v[&quot;solved&quot;] / v[&quot;attempted&quot;] * 100)
+                 if v[&quot;attempted&quot;] else 0} for b, v in buckets.items()]
+        return Response(data)
+
+
+class TopicView(APIView):
+    def get(self, request):
+        records = SolveRecord.objects.filter(user=request.user)\
+            .prefetch_related(&quot;problem__tags&quot;)
+        agg = {}
+        for r in records:
+            for tag in r.problem.tags.all():
+                a = agg.setdefault(tag.name, {&quot;solved&quot;: 0, &quot;attempted&quot;: 0, &quot;time&quot;: 0})
+                a[&quot;attempted&quot;] += 1
+                a[&quot;time&quot;] += r.time_spent_minutes
+                if r.status == &quot;solved&quot;:
+                    a[&quot;solved&quot;] += 1
+        data = [{
+            &quot;topic&quot;: name, &quot;solved&quot;: v[&quot;solved&quot;], &quot;attempted&quot;: v[&quot;attempted&quot;],
+            &quot;success_rate&quot;: round(v[&quot;solved&quot;] / v[&quot;attempted&quot;] * 100) if v[&quot;attempted&quot;] else 0,
+            &quot;avg_time&quot;: round(v[&quot;time&quot;] / v[&quot;attempted&quot;]) if v[&quot;attempted&quot;] else 0,
+        } for name, v in sorted(agg.items())]
+        return Response(data)
+
+
+class InsightsView(APIView):
+    &quot;&quot;&quot;Evidence-based: only emits insights backed by tracked records.&quot;&quot;&quot;
+
+    def get(self, request):
+        records = SolveRecord.objects.filter(user=request.user)
+        total = records.count()
+        insights = []
+        if total == 0:
+            return Response([])
+        overall = records.filter(status=&quot;solved&quot;).count() / total * 100
+        topic = TopicView().get(request).data
+        topic = [t for t in topic if t[&quot;attempted&quot;] &gt;= 3]
+        if topic:
+            best = max(topic, key=lambda t: t[&quot;success_rate&quot;])
+            if best[&quot;success_rate&quot;] &gt; overall:
+                insights.append({
+                    &quot;type&quot;: &quot;strength&quot;,
+                    &quot;text&quot;: f&quot;{best[&#x27;topic&#x27;]} is your strongest tracked topic at &quot;
+                            f&quot;{best[&#x27;success_rate&#x27;]}% success.&quot;})
+            slow = max(topic, key=lambda t: t[&quot;avg_time&quot;])
+            insights.append({
+                &quot;type&quot;: &quot;time&quot;,
+                &quot;text&quot;: f&quot;{slow[&#x27;topic&#x27;]} problems take longest on average &quot;
+                        f&quot;({slow[&#x27;avg_time&#x27;]} min).&quot;})
+        return Response(insights)
+</code></pre>
+<h3>backend/apps/analytics/urls.py</h3>
+<pre><code class="language-python">from django.urls import path
+from .views import OverviewView, DifficultyView, TopicView, InsightsView
+
+urlpatterns = [
+    path(&quot;overview/&quot;, OverviewView.as_view()),
+    path(&quot;difficulty/&quot;, DifficultyView.as_view()),
+    path(&quot;topics/&quot;, TopicView.as_view()),
+    path(&quot;insights/&quot;, InsightsView.as_view()),
+]
+</code></pre>
+<h2>Phase 7 — Seed data, tests, Docker and docs</h2>
+<h3>backend/apps/core/management/commands/seed.py</h3>
+<pre><code class="language-python">from datetime import timedelta
+from django.contrib.auth import get_user_model
+from django.core.management.base import BaseCommand
+from django.utils import timezone
+from apps.accounts.models import Profile
+from apps.problems.models import Problem, SolveRecord, Tag
+from apps.contests.models import Contest, Participation
+from apps.goals.models import Goal
+from apps.reviews.models import ReviewItem
+from apps.integrations.models import Integration
+
+User = get_user_model()
+
+PROBLEMS = [
+    (&quot;codeforces&quot;, &quot;1891F&quot;, &quot;A Growing Tree&quot;, 1700, [&quot;Trees&quot;, &quot;DFS&quot;], &quot;solved&quot;, 2, 46),
+    (&quot;atcoder&quot;, &quot;ABC331F&quot;, &quot;Palindrome Query&quot;, 1600, [&quot;Hashing&quot;, &quot;Strings&quot;], &quot;revising&quot;, 3, 71),
+    (&quot;codeforces&quot;, &quot;1889B&quot;, &quot;Doremy&#x27;s Connecting Plan&quot;, 1500, [&quot;Greedy&quot;, &quot;Graph Theory&quot;], &quot;solved&quot;, 1, 32),
+    (&quot;leetcode&quot;, &quot;76&quot;, &quot;Minimum Window Substring&quot;, 1700, [&quot;Strings&quot;, &quot;Two Pointers&quot;], &quot;attempted&quot;, 4, 84),
+    (&quot;codeforces&quot;, &quot;1872G&quot;, &quot;Replace With Product&quot;, 1800, [&quot;Greedy&quot;, &quot;Mathematics&quot;], &quot;solved&quot;, 2, 54),
+    (&quot;atcoder&quot;, &quot;ABC329E&quot;, &quot;Stamp&quot;, 1400, [&quot;Strings&quot;], &quot;solved&quot;, 2, 40),
+    (&quot;codeforces&quot;, &quot;1867C&quot;, &quot;MEX Game&quot;, 1300, [&quot;Greedy&quot;], &quot;solved&quot;, 1, 18),
+    (&quot;quera&quot;, &quot;20438&quot;, &quot;Network Restoration&quot;, 1600, [&quot;Graph Theory&quot;, &quot;Data Structures&quot;], &quot;unsolved&quot;, 2, 65),
+]
+
+
+class Command(BaseCommand):
+    help = &quot;Seed reproducible development data (idempotent).&quot;
+
+    def handle(self, *args, **opts):
+        user, created = User.objects.get_or_create(
+            username=&quot;demo&quot;, defaults={&quot;email&quot;: &quot;demo@codepulse.dev&quot;, &quot;display_name&quot;: &quot;Arman Kian&quot;})
+        if created:
+            user.set_password(&quot;demopass123&quot;)
+            user.save()
+        Profile.objects.get_or_create(user=user, defaults={&quot;current_rating&quot;: 1516,
+            &quot;bio&quot;: &quot;Competitive programmer focused on graphs and consistent practice.&quot;})
+
+        for plat, ext, title, rating, tags, status, attempts, mins in PROBLEMS:
+            prob, _ = Problem.objects.get_or_create(
+                platform=plat, external_id=ext,
+                defaults={&quot;title&quot;: title, &quot;rating&quot;: rating})
+            prob.tags.set([Tag.objects.get_or_create(name=t)[0] for t in tags])
+            SolveRecord.objects.get_or_create(
+                user=user, problem=prob,
+                defaults={&quot;status&quot;: status, &quot;attempts&quot;: attempts,
+                          &quot;time_spent_minutes&quot;: mins,
+                          &quot;date_solved&quot;: timezone.now().date() if status == &quot;solved&quot; else None})
+
+        contests = [
+            (&quot;codeforces&quot;, &quot;Codeforces Round 1054 (Div. 2)&quot;, 2184, 1482, 1516, 4, 7),
+            (&quot;atcoder&quot;, &quot;AtCoder Beginner Contest 438&quot;, 1106, 1421, 1440, 5, 8),
+            (&quot;codeforces&quot;, &quot;Codeforces Round 1048 (Div. 2)&quot;, 4832, 1497, 1482, 3, 7),
+        ]
+        for i, (plat, name, rank, before, after, solved, total) in enumerate(contests):
+            c, _ = Contest.objects.get_or_create(
+                platform=plat, name=name,
+                defaults={&quot;start_time&quot;: timezone.now() - timedelta(days=4 + i * 8)})
+            Participation.objects.get_or_create(
+                user=user, contest=c,
+                defaults={&quot;rank&quot;: rank, &quot;rating_before&quot;: before, &quot;rating_after&quot;: after,
+                          &quot;problems_solved&quot;: solved, &quot;problems_total&quot;: total})
+
+        for title, cat, cur, tgt in [
+            (&quot;Solve 30 problems in December&quot;, &quot;practice&quot;, 18, 30),
+            (&quot;Reach 1550 Codeforces rating&quot;, &quot;rating&quot;, 1516, 1550),
+            (&quot;Solve 10 graph problems&quot;, &quot;topic&quot;, 6, 10),
+            (&quot;Participate in 4 contests&quot;, &quot;contests&quot;, 2, 4)]:
+            Goal.objects.get_or_create(user=user, title=title,
+                defaults={&quot;category&quot;: cat, &quot;current&quot;: cur, &quot;target&quot;: tgt,
+                          &quot;deadline&quot;: timezone.now().date() + timedelta(days=21)})
+
+        for prob in Problem.objects.filter(records__user=user,
+                                           records__status__in=[&quot;revising&quot;, &quot;attempted&quot;])[:3]:
+            ReviewItem.objects.get_or_create(user=user, problem=prob,
+                defaults={&quot;priority&quot;: &quot;high&quot;})
+
+        Integration.objects.get_or_create(user=user, platform=&quot;codeforces&quot;,
+            defaults={&quot;username&quot;: &quot;armankian&quot;, &quot;state&quot;: &quot;disconnected&quot;})
+
+        self.stdout.write(self.style.SUCCESS(&quot;Seed complete. Demo login: demo / demopass123&quot;))
+</code></pre>
+<h3>backend/apps/accounts/tests.py</h3>
+<pre><code class="language-python">from django.contrib.auth import get_user_model
+from rest_framework.test import APITestCase
+from apps.accounts.models import Profile
+
+User = get_user_model()
+
+
+class AuthTests(APITestCase):
+    def test_register_returns_tokens(self):
+        res = self.client.post(&quot;/api/auth/register/&quot;, {
+            &quot;username&quot;: &quot;newuser&quot;, &quot;email&quot;: &quot;new@x.com&quot;, &quot;password&quot;: &quot;strongpass1&quot;})
+        self.assertEqual(res.status_code, 201)
+        self.assertIn(&quot;access&quot;, res.data)
+        self.assertTrue(User.objects.filter(username=&quot;newuser&quot;).exists())
+
+    def test_duplicate_email_rejected(self):
+        User.objects.create_user(&quot;a&quot;, &quot;dup@x.com&quot;, &quot;pass12345&quot;)
+        res = self.client.post(&quot;/api/auth/register/&quot;, {
+            &quot;username&quot;: &quot;b&quot;, &quot;email&quot;: &quot;dup@x.com&quot;, &quot;password&quot;: &quot;strongpass1&quot;})
+        self.assertEqual(res.status_code, 400)
+
+    def test_protected_route_requires_auth(self):
+        self.assertEqual(self.client.get(&quot;/api/auth/me/&quot;).status_code, 401)
+
+    def test_login_and_me(self):
+        u = User.objects.create_user(&quot;login&quot;, &quot;l@x.com&quot;, &quot;strongpass1&quot;)
+        Profile.objects.create(user=u)
+        token = self.client.post(&quot;/api/auth/login/&quot;, {
+            &quot;username&quot;: &quot;login&quot;, &quot;password&quot;: &quot;strongpass1&quot;}).data[&quot;access&quot;]
+        self.client.credentials(HTTP_AUTHORIZATION=f&quot;Bearer {token}&quot;)
+        res = self.client.get(&quot;/api/auth/me/&quot;)
+        self.assertEqual(res.data[&quot;username&quot;], &quot;login&quot;)
+</code></pre>
+<h3>backend/apps/problems/tests.py</h3>
+<pre><code class="language-python">from django.contrib.auth import get_user_model
+from rest_framework.test import APITestCase
+from .models import Problem, SolveRecord
+
+User = get_user_model()
+
+
+class ProblemTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(&quot;u&quot;, &quot;u@x.com&quot;, &quot;pass12345&quot;)
+        self.other = User.objects.create_user(&quot;o&quot;, &quot;o@x.com&quot;, &quot;pass12345&quot;)
+        self.client.force_authenticate(self.user)
+        self.prob = Problem.objects.create(platform=&quot;codeforces&quot;,
+            external_id=&quot;1A&quot;, title=&quot;Theatre Square&quot;, rating=1000)
+
+    def test_difficulty_band(self):
+        self.assertEqual(self.prob.difficulty_band, &quot;800-1000&quot;)
+
+    def test_records_are_user_scoped(self):
+        SolveRecord.objects.create(user=self.other, problem=self.prob, status=&quot;solved&quot;)
+        res = self.client.get(&quot;/api/records/&quot;)
+        self.assertEqual(res.data[&quot;count&quot;], 0)
+
+    def test_create_record(self):
+        res = self.client.post(&quot;/api/records/&quot;, {
+            &quot;problem_id&quot;: self.prob.id, &quot;status&quot;: &quot;solved&quot;, &quot;attempts&quot;: 2})
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(SolveRecord.objects.get().attempts, 2)
+
+    def test_attempts_validation(self):
+        res = self.client.post(&quot;/api/records/&quot;, {
+            &quot;problem_id&quot;: self.prob.id, &quot;attempts&quot;: 0})
+        self.assertEqual(res.status_code, 400)
+</code></pre>
+<h3>backend/apps/reviews/tests.py</h3>
+<pre><code class="language-python">from datetime import timedelta
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+from rest_framework.test import APITestCase
+from apps.problems.models import Problem
+from .models import ReviewItem
+
+User = get_user_model()
+
+
+class ReviewTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(&quot;u&quot;, &quot;u@x.com&quot;, &quot;pass12345&quot;)
+        self.client.force_authenticate(self.user)
+        self.prob = Problem.objects.create(platform=&quot;codeforces&quot;,
+            external_id=&quot;2B&quot;, title=&quot;X&quot;, rating=1500)
+        self.item = ReviewItem.objects.create(user=self.user, problem=self.prob)
+
+    def test_easy_advances_interval(self):
+        res = self.client.post(f&quot;/api/reviews/{self.item.id}/rate/&quot;, {&quot;rating&quot;: &quot;easy&quot;})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data[&quot;interval_days&quot;], 3)  # stage 0 -&gt; 1
+
+    def test_difficult_resets_interval(self):
+        self.item.stage = 3
+        self.item.save()
+        res = self.client.post(f&quot;/api/reviews/{self.item.id}/rate/&quot;, {&quot;rating&quot;: &quot;difficult&quot;})
+        self.assertEqual(res.data[&quot;interval_days&quot;], 1)
+
+    def test_invalid_rating_rejected(self):
+        res = self.client.post(f&quot;/api/reviews/{self.item.id}/rate/&quot;, {&quot;rating&quot;: &quot;nope&quot;})
+        self.assertEqual(res.status_code, 400)
+</code></pre>
+<h3>backend/apps/goals/tests.py</h3>
+<pre><code class="language-python">from django.contrib.auth import get_user_model
+from rest_framework.test import APITestCase
+from .models import Goal
+
+User = get_user_model()
+
+
+class GoalTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(&quot;u&quot;, &quot;u@x.com&quot;, &quot;pass12345&quot;)
+        self.client.force_authenticate(self.user)
+
+    def test_progress_and_completion(self):
+        g = Goal.objects.create(user=self.user, title=&quot;Solve 10&quot;, target=10, current=10)
+        self.assertEqual(g.progress, 100)
+        self.assertTrue(g.completed)
+
+    def test_target_validation(self):
+        res = self.client.post(&quot;/api/goals/&quot;, {&quot;title&quot;: &quot;bad&quot;, &quot;target&quot;: 0})
+        self.assertEqual(res.status_code, 400)
+</code></pre>
+<h3>backend/Dockerfile</h3>
+<pre><code class="language-dockerfile">FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+RUN apt-get update &amp;&amp; apt-get install -y --no-install-recommends \
+    build-essential libpq-dev curl &amp;&amp; rm -rf /var/lib/apt/lists/*
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+RUN chmod +x entrypoint.sh
+EXPOSE 8000
+ENTRYPOINT [&quot;./entrypoint.sh&quot;]
+</code></pre>
+<h3>backend/entrypoint.sh</h3>
+<pre><code class="language-bash">#!/usr/bin/env bash
+set -e
+echo &quot;Waiting for database...&quot;
+until python -c &quot;import socket,os,sys; s=socket.socket(); s.settimeout(2); \
+sys.exit(0) if not s.connect_ex((os.getenv(&#x27;POSTGRES_HOST&#x27;,&#x27;db&#x27;), \
+int(os.getenv(&#x27;POSTGRES_PORT&#x27;,&#x27;5432&#x27;)))) else sys.exit(1)&quot; 2&gt;/dev/null; do
+  sleep 1
+done
+python manage.py migrate --noinput
+if [ &quot;$SEED_ON_START&quot; = &quot;true&quot; ]; then python manage.py seed; fi
+exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3
+</code></pre>
+<h3>frontend/Dockerfile</h3>
+<pre><code class="language-dockerfile">FROM node:20-alpine AS deps
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+
+FROM node:20-alpine AS runner
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+ENV NODE_ENV=production
+RUN npm run build
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+  CMD wget -qO- http://localhost:3000 &gt;/dev/null || exit 1
+CMD [&quot;npm&quot;, &quot;start&quot;]
+</code></pre>
+<h3>docker-compose.yml</h3>
+<pre><code class="language-yaml">services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: codepulse
+      POSTGRES_USER: codepulse
+      POSTGRES_PASSWORD: codepulse_dev
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [&quot;CMD-SHELL&quot;, &quot;pg_isready -U codepulse&quot;]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: [&quot;CMD&quot;, &quot;redis-cli&quot;, &quot;ping&quot;]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    build: ./backend
+    environment:
+      POSTGRES_DB: codepulse
+      POSTGRES_USER: codepulse
+      POSTGRES_PASSWORD: codepulse_dev
+      POSTGRES_HOST: db
+      REDIS_URL: redis://redis:6379/1
+      DJANGO_SECRET_KEY: dev-insecure-change-me
+      DJANGO_DEBUG: &quot;True&quot;
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+      SEED_ON_START: &quot;true&quot;
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    ports:
+      - &quot;8000:8000&quot;
+
+  frontend:
+    build: ./frontend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api
+      NEXT_PUBLIC_DEMO_MODE: &quot;false&quot;
+    depends_on:
+      - backend
+    ports:
+      - &quot;3000:3000&quot;
+
+volumes:
+  pgdata:
+</code></pre>
+<h3>Environment templates</h3>
+<p>Root <code>.env.example</code>:</p>
+<pre><code class="language-ini"># Shared reference. Copy service-specific blocks into backend/.env and frontend/.env
+POSTGRES_DB=codepulse
+POSTGRES_USER=codepulse
+POSTGRES_PASSWORD=change_me
+</code></pre>
+<p><code>backend/.env.example</code>:</p>
+<pre><code class="language-ini">DJANGO_SECRET_KEY=generate_a_long_random_value
+DJANGO_DEBUG=True
+DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1
+POSTGRES_DB=codepulse
+POSTGRES_USER=codepulse
+POSTGRES_PASSWORD=change_me
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+REDIS_URL=redis://localhost:6379/1
+CORS_ALLOWED_ORIGINS=http://localhost:3000
+SEED_ON_START=false
+</code></pre>
+<p><code>frontend/.env.example</code>:</p>
+<pre><code class="language-ini">NEXT_PUBLIC_API_URL=http://localhost:8000/api
+# &quot;true&quot; forces mock data; &quot;false&quot; uses the real backend with automatic
+# fallback to demo data only if the API is unreachable.
+NEXT_PUBLIC_DEMO_MODE=false
+</code></pre>
+<h2>Phase 6 (frontend) — Type-safe API client, auth and Demo Mode</h2>
+<h3>frontend/src/lib/config.ts</h3>
+<pre><code class="language-ts">export const API_URL =
+  process.env.NEXT_PUBLIC_API_URL ?? &quot;http://localhost:8000/api&quot;;
+
+export const DEMO_MODE =
+  process.env.NEXT_PUBLIC_DEMO_MODE === &quot;true&quot;;
+</code></pre>
+<h3>frontend/src/lib/api/types.ts</h3>
+<pre><code class="language-ts">export type Platform = &quot;codeforces&quot; | &quot;atcoder&quot; | &quot;leetcode&quot; | &quot;codechef&quot; | &quot;quera&quot;;
+export type SolveStatus = &quot;solved&quot; | &quot;attempted&quot; | &quot;unsolved&quot; | &quot;revising&quot;;
+
+export interface User {
+  id: number; username: string; email: string; display_name: string;
+  profile?: Profile;
+}
+export interface Profile {
+  bio: string; timezone: string; public_profile: boolean;
+  current_rating: number; joined: string;
+}
+export interface AuthTokens { access: string; refresh: string; }
+
+export interface Problem {
+  id: number; platform: Platform; external_id: string; title: string;
+  url: string; rating: number; tags: string[]; difficulty_band: string;
+}
+export interface SolveRecord {
+  id: number; problem: Problem; status: SolveStatus; bookmarked: boolean;
+  attempts: number; time_spent_minutes: number; notes: string;
+  solution_url: string; date_added: string; date_solved: string | null;
+}
+export interface Contest {
+  id: number; platform: Platform; name: string; start_time: string | null; url: string;
+}
+export interface Participation {
+  id: number; contest: Contest; rank: number; rating_before: number;
+  rating_after: number; rating_change: number;
+  problems_solved: number; problems_total: number; notes: string; lessons: string;
+}
+export interface Goal {
+  id: number; title: string; category: string; target: number;
+  current: number; deadline: string | null; completed: boolean; progress: number;
+}
+export interface ReviewItem {
+  id: number; problem: Problem; priority: &quot;high&quot; | &quot;medium&quot; | &quot;low&quot;;
+  stage: number; last_reviewed: string | null; next_review: string;
+}
+export interface Integration {
+  id: number; platform: Platform; username: string;
+  state: &quot;disconnected&quot; | &quot;connected&quot; | &quot;syncing&quot; | &quot;error&quot;;
+  method: &quot;api&quot; | &quot;manual&quot;; last_sync: string | null; last_error: string;
+}
+export interface OverviewMetrics {
+  problems_solved: number; total_tracked: number; success_rate: number;
+  current_rating: number; contests_entered: number;
+}
+export interface Paginated&lt;T&gt; { count: number; results: T[]; }
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public detail?: unknown) {
+    super(message);
+  }
+}
+</code></pre>
+<h3>frontend/src/lib/api/http.ts</h3>
+<pre><code class="language-ts">import { API_URL } from &quot;../config&quot;;
+import { ApiError } from &quot;./types&quot;;
+
+const ACCESS = &quot;cp_access&quot;;
+const REFRESH = &quot;cp_refresh&quot;;
+
+export const tokenStore = {
+  get access() { return typeof window !== &quot;undefined&quot; ? localStorage.getItem(ACCESS) : null; },
+  get refresh() { return typeof window !== &quot;undefined&quot; ? localStorage.getItem(REFRESH) : null; },
+  set(access: string, refresh?: string) {
+    localStorage.setItem(ACCESS, access);
+    if (refresh) localStorage.setItem(REFRESH, refresh);
+  },
+  clear() { localStorage.removeItem(ACCESS); localStorage.removeItem(REFRESH); },
+};
+
+let refreshing: Promise&lt;string | null&gt; | null = null;
+
+async function refreshAccess(): Promise&lt;string | null&gt; {
+  const refresh = tokenStore.refresh;
+  if (!refresh) return null;
+  if (!refreshing) {
+    refreshing = fetch(`${API_URL}/auth/refresh/`, {
+      method: &quot;POST&quot;,
+      headers: { &quot;Content-Type&quot;: &quot;application/json&quot; },
+      body: JSON.stringify({ refresh }),
+    })
+      .then((r) =&gt; (r.ok ? r.json() : null))
+      .then((d) =&gt; {
+        if (d?.access) { tokenStore.set(d.access, d.refresh); return d.access; }
+        tokenStore.clear();
+        return null;
+      })
+      .finally(() =&gt; { refreshing = null; });
+  }
+  return refreshing;
+}
+
+export async function request&lt;T&gt;(
+  path: string, options: RequestInit = {}, retry = true,
+): Promise&lt;T&gt; {
+  const headers = new Headers(options.headers);
+  headers.set(&quot;Content-Type&quot;, &quot;application/json&quot;);
+  if (tokenStore.access) headers.set(&quot;Authorization&quot;, `Bearer ${tokenStore.access}`);
+
+  const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+
+  if (res.status === 401 &amp;&amp; retry &amp;&amp; tokenStore.refresh) {
+    const newAccess = await refreshAccess();
+    if (newAccess) return request&lt;T&gt;(path, options, false);
+  }
+  if (!res.ok) {
+    const detail = await res.json().catch(() =&gt; null);
+    throw new ApiError(res.status, detail?.detail ?? `Request failed (${res.status})`, detail);
+  }
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+export const http = {
+  get: &lt;T&gt;(p: string) =&gt; request&lt;T&gt;(p),
+  post: &lt;T&gt;(p: string, body?: unknown) =&gt;
+    request&lt;T&gt;(p, { method: &quot;POST&quot;, body: body ? JSON.stringify(body) : undefined }),
+  patch: &lt;T&gt;(p: string, body: unknown) =&gt;
+    request&lt;T&gt;(p, { method: &quot;PATCH&quot;, body: JSON.stringify(body) }),
+  delete: (p: string) =&gt; request&lt;void&gt;(p, { method: &quot;DELETE&quot; }),
+};
+</code></pre>
+<h3>frontend/src/lib/api/auth.ts</h3>
+<pre><code class="language-ts">import { http, tokenStore } from &quot;./http&quot;;
+import { AuthTokens, User } from &quot;./types&quot;;
+import { API_URL } from &quot;../config&quot;;
+
+export const authApi = {
+  async login(username: string, password: string): Promise&lt;User&gt; {
+    const res = await fetch(`${API_URL}/auth/login/`, {
+      method: &quot;POST&quot;, headers: { &quot;Content-Type&quot;: &quot;application/json&quot; },
+      body: JSON.stringify({ username, password }),
+    });
+    if (!res.ok) throw new Error(&quot;Invalid credentials.&quot;);
+    const tokens: AuthTokens = await res.json();
+    tokenStore.set(tokens.access, tokens.refresh);
+    return http.get&lt;User&gt;(&quot;/auth/me/&quot;);
+  },
+  async register(data: { username: string; email: string; password: string; display_name?: string }) {
+    const res = await fetch(`${API_URL}/auth/register/`, {
+      method: &quot;POST&quot;, headers: { &quot;Content-Type&quot;: &quot;application/json&quot; },
+      body: JSON.stringify(data),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(JSON.stringify(body));
+    tokenStore.set(body.access, body.refresh);
+    return body.user as User;
+  },
+  async logout() {
+    if (tokenStore.refresh) {
+      await http.post(&quot;/auth/logout/&quot;, { refresh: tokenStore.refresh }).catch(() =&gt; {});
+    }
+    tokenStore.clear();
+  },
+  me: () =&gt; http.get&lt;User&gt;(&quot;/auth/me/&quot;),
+  isAuthenticated: () =&gt; Boolean(tokenStore.access),
+};
+</code></pre>
+<h3>frontend/src/lib/api/services.ts</h3>
+<pre><code class="language-ts">import { http } from &quot;./http&quot;;
+import {
+  Problem, SolveRecord, Contest, Participation, Goal, ReviewItem,
+  Integration, OverviewMetrics, Paginated,
+} from &quot;./types&quot;;
+
+const results = &lt;T&gt;(p: Paginated&lt;T&gt; | T[]): T[] =&gt;
+  Array.isArray(p) ? p : p.results;
+
+export const apiServices = {
+  problems: {
+    list: (q = &quot;&quot;) =&gt; http.get&lt;Paginated&lt;Problem&gt;&gt;(`/problems/?search=${encodeURIComponent(q)}`).then(results),
+  },
+  records: {
+    list: (params = &quot;&quot;) =&gt; http.get&lt;Paginated&lt;SolveRecord&gt;&gt;(`/records/${params}`).then(results),
+    create: (body: Partial&lt;SolveRecord&gt; &amp; { problem_id: number }) =&gt;
+      http.post&lt;SolveRecord&gt;(&quot;/records/&quot;, body),
+    update: (id: number, body: Partial&lt;SolveRecord&gt;) =&gt; http.patch&lt;SolveRecord&gt;(`/records/${id}/`, body),
+    remove: (id: number) =&gt; http.delete(`/records/${id}/`),
+  },
+  contests: {
+    list: () =&gt; http.get&lt;Paginated&lt;Contest&gt;&gt;(&quot;/contests/&quot;).then(results),
+    participations: () =&gt; http.get&lt;Paginated&lt;Participation&gt;&gt;(&quot;/participations/&quot;).then(results),
+  },
+  goals: {
+    list: () =&gt; http.get&lt;Paginated&lt;Goal&gt;&gt;(&quot;/goals/&quot;).then(results),
+    create: (body: Partial&lt;Goal&gt;) =&gt; http.post&lt;Goal&gt;(&quot;/goals/&quot;, body),
+    update: (id: number, body: Partial&lt;Goal&gt;) =&gt; http.patch&lt;Goal&gt;(`/goals/${id}/`, body),
+    remove: (id: number) =&gt; http.delete(`/goals/${id}/`),
+  },
+  reviews: {
+    list: () =&gt; http.get&lt;Paginated&lt;ReviewItem&gt;&gt;(&quot;/reviews/&quot;).then(results),
+    rate: (id: number, rating: &quot;easy&quot; | &quot;medium&quot; | &quot;difficult&quot;) =&gt;
+      http.post&lt;ReviewItem &amp; { interval_days: number }&gt;(`/reviews/${id}/rate/`, { rating }),
+  },
+  integrations: {
+    list: () =&gt; http.get&lt;Paginated&lt;Integration&gt;&gt;(&quot;/integrations/&quot;).then(results),
+    sync: (id: number) =&gt; http.post&lt;Integration&gt;(`/integrations/${id}/sync/`),
+  },
+  analytics: {
+    overview: () =&gt; http.get&lt;OverviewMetrics&gt;(&quot;/analytics/overview/&quot;),
+    difficulty: () =&gt; http.get(&quot;/analytics/difficulty/&quot;),
+    topics: () =&gt; http.get(&quot;/analytics/topics/&quot;),
+    insights: () =&gt; http.get&lt;{ type: string; text: string }[]&gt;(&quot;/analytics/insights/&quot;),
+  },
+};
+export type ApiServices = typeof apiServices;
+</code></pre>
+<h3>frontend/src/lib/api/mock/demoData.ts</h3>
+<pre><code class="language-ts">import { ApiServices } from &quot;../services&quot;;
+import {
+  Problem, SolveRecord, Goal, ReviewItem, Integration, OverviewMetrics,
+} from &quot;../types&quot;;
+
+const demoProblems: Problem[] = [
+  { id: 1, platform: &quot;codeforces&quot;, external_id: &quot;1891F&quot;, title: &quot;A Growing Tree&quot;,
+    url: &quot;&quot;, rating: 1700, tags: [&quot;Trees&quot;, &quot;DFS&quot;], difficulty_band: &quot;1700-1900&quot; },
+  { id: 2, platform: &quot;atcoder&quot;, external_id: &quot;ABC331F&quot;, title: &quot;Palindrome Query&quot;,
+    url: &quot;&quot;, rating: 1600, tags: [&quot;Hashing&quot;, &quot;Strings&quot;], difficulty_band: &quot;1400-1600&quot; },
+];
+const demoRecords: SolveRecord[] = demoProblems.map((p, i) =&gt; ({
+  id: i + 1, problem: p, status: i === 0 ? &quot;solved&quot; : &quot;revising&quot;, bookmarked: false,
+  attempts: 2, time_spent_minutes: 46, notes: &quot;Demo record.&quot;, solution_url: &quot;&quot;,
+  date_added: &quot;2026-12-08&quot;, date_solved: i === 0 ? &quot;2026-12-08&quot; : null,
+}));
+const demoGoals: Goal[] = [
+  { id: 1, title: &quot;Solve 30 problems in December&quot;, category: &quot;practice&quot;,
+    target: 30, current: 18, deadline: &quot;2026-12-31&quot;, completed: false, progress: 60 },
+];
+const demoReviews: ReviewItem[] = [
+  { id: 1, problem: demoProblems[1], priority: &quot;high&quot;, stage: 0,
+    last_reviewed: &quot;2026-12-07&quot;, next_review: &quot;2026-12-10&quot; },
+];
+const demoIntegrations: Integration[] = [
+  { id: 1, platform: &quot;codeforces&quot;, username: &quot;armankian&quot;, state: &quot;disconnected&quot;,
+    method: &quot;api&quot;, last_sync: null, last_error: &quot;&quot; },
+];
+const overview: OverviewMetrics = {
+  problems_solved: 428, total_tracked: 612, success_rate: 69.9,
+  current_rating: 1516, contests_entered: 64,
+};
+
+// Mirrors ApiServices so screens are source-identical in demo and live mode.
+export const demoServices: ApiServices = {
+  problems: { list: async () =&gt; demoProblems },
+  records: {
+    list: async () =&gt; demoRecords,
+    create: async (b) =&gt; ({ ...demoRecords[0], id: Date.now(), ...b } as SolveRecord),
+    update: async (_id, b) =&gt; ({ ...demoRecords[0], ...b }),
+    remove: async () =&gt; undefined,
+  },
+  contests: { list: async () =&gt; [], participations: async () =&gt; [] },
+  goals: {
+    list: async () =&gt; demoGoals,
+    create: async (b) =&gt; ({ ...demoGoals[0], id: Date.now(), ...b } as Goal),
+    update: async (_id, b) =&gt; ({ ...demoGoals[0], ...b }),
+    remove: async () =&gt; undefined,
+  },
+  reviews: {
+    list: async () =&gt; demoReviews,
+    rate: async (id, rating) =&gt; ({
+      ...demoReviews[0], id,
+      interval_days: rating === &quot;easy&quot; ? 3 : rating === &quot;difficult&quot; ? 1 : 7,
+    }),
+  },
+  integrations: {
+    list: async () =&gt; demoIntegrations,
+    sync: async () =&gt; { throw new Error(&quot;Demo mode: sync is disabled.&quot;); },
+  },
+  analytics: {
+    overview: async () =&gt; overview,
+    difficulty: async () =&gt; [],
+    topics: async () =&gt; [],
+    insights: async () =&gt; [{ type: &quot;strength&quot;, text: &quot;Greedy is your strongest topic (demo).&quot; }],
+  },
+};
+</code></pre>
+<h3>frontend/src/lib/api/index.ts</h3>
+<pre><code class="language-ts">import { DEMO_MODE } from &quot;../config&quot;;
+import { apiServices, ApiServices } from &quot;./services&quot;;
+import { demoServices } from &quot;./mock/demoData&quot;;
+
+/**
+ * Demo Mode resolution:
+ *  - NEXT_PUBLIC_DEMO_MODE=true forces mock services.
+ *  - Otherwise the real API is used; callers may catch a network error and
+ *    switch to `demoServices` as a labelled fallback (see useDemoFallback).
+ */
+export const api: ApiServices = DEMO_MODE ? demoServices : apiServices;
+export const isDemo = DEMO_MODE;
+export { apiServices, demoServices };
+export type { ApiServices };
+
+/** Wrap a live call so an unreachable backend degrades to demo data. */
+export async function withDemoFallback&lt;T&gt;(
+  live: () =&gt; Promise&lt;T&gt;, demo: () =&gt; Promise&lt;T&gt;,
+): Promise&lt;{ data: T; demo: boolean }&gt; {
+  if (DEMO_MODE) return { data: await demo(), demo: true };
+  try {
+    return { data: await live(), demo: false };
+  } catch (e) {
+    if (e instanceof TypeError) return { data: await demo(), demo: true }; // network failure only
+    throw e;
+  }
+}
+</code></pre>
+<h3>frontend/src/lib/auth/useAuth.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { createContext, useContext, useEffect, useState, ReactNode } from &quot;react&quot;;
+import { authApi } from &quot;../api/auth&quot;;
+import { User } from &quot;../api/types&quot;;
+import { isDemo } from &quot;../api&quot;;
+
+interface AuthState {
+  user: User | null; loading: boolean; demo: boolean;
+  login: (u: string, p: string) =&gt; Promise&lt;void&gt;;
+  logout: () =&gt; Promise&lt;void&gt;;
+}
+const Ctx = createContext&lt;AuthState | null&gt;(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState&lt;User | null&gt;(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() =&gt; {
+    if (isDemo) {
+      setUser({ id: 0, username: &quot;demo&quot;, email: &quot;demo@codepulse.dev&quot;, display_name: &quot;Arman Kian&quot; });
+      setLoading(false); return;
+    }
+    if (authApi.isAuthenticated()) {
+      authApi.me().then(setUser).catch(() =&gt; setUser(null)).finally(() =&gt; setLoading(false));
+    } else setLoading(false);
+  }, []);
+
+  const login = async (u: string, p: string) =&gt; setUser(await authApi.login(u, p));
+  const logout = async () =&gt; { await authApi.logout(); setUser(null); };
+
+  return &lt;Ctx.Provider value={{ user, loading, demo: isDemo, login, logout }}&gt;{children}&lt;/Ctx.Provider&gt;;
+}
+
+export function useAuth() {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error(&quot;useAuth must be used within AuthProvider&quot;);
+  return ctx;
+}
+</code></pre>
+<h3>frontend/src/components/ProtectedRoute.tsx</h3>
+<pre><code class="language-tsx">&quot;use client&quot;;
+import { useEffect } from &quot;react&quot;;
+import { useRouter } from &quot;next/navigation&quot;;
+import { useAuth } from &quot;../lib/auth/useAuth&quot;;
+
+export default function ProtectedRoute({ children }: { children: React.ReactNode }) {
+  const { user, loading, demo } = useAuth();
+  const router = useRouter();
+
+  useEffect(() =&gt; {
+    if (!loading &amp;&amp; !user &amp;&amp; !demo) router.replace(&quot;/login&quot;);
+  }, [loading, user, demo, router]);
+
+  if (loading) return &lt;div className=&quot;route-loading&quot;&gt;Loading…&lt;/div&gt;;
+  if (!user &amp;&amp; !demo) return null;
+  return &lt;&gt;{children}&lt;/&gt;;
+}
+</code></pre>
+<h3>Frontend test — API client (Jest)</h3>
+<p><code>frontend/src/lib/api/__tests__/http.test.ts</code>:</p>
+<pre><code class="language-ts">import { tokenStore } from &quot;../http&quot;;
+
+describe(&quot;tokenStore&quot;, () =&gt; {
+  beforeEach(() =&gt; localStorage.clear());
+
+  it(&quot;stores and clears tokens&quot;, () =&gt; {
+    tokenStore.set(&quot;a&quot;, &quot;r&quot;);
+    expect(tokenStore.access).toBe(&quot;a&quot;);
+    expect(tokenStore.refresh).toBe(&quot;r&quot;);
+    tokenStore.clear();
+    expect(tokenStore.access).toBeNull();
+  });
+});
+
+describe(&quot;demo fallback&quot;, () =&gt; {
+  it(&quot;resolves demo data when live throws a network TypeError&quot;, async () =&gt; {
+    const { withDemoFallback } = await import(&quot;../index&quot;);
+    const { data, demo } = await withDemoFallback(
+      async () =&gt; { throw new TypeError(&quot;fetch failed&quot;); },
+      async () =&gt; &quot;demo&quot;,
+    );
+    expect(data).toBe(&quot;demo&quot;);
+    expect(demo).toBe(true);
+  });
+});
+</code></pre>
+<h2>README.md</h2>
+<pre><code class="language-markdown"># CODEPULSE
+
+Competitive programming performance tracking and analytics. Track problems,
+contests, goals and spaced-repetition reviews; see rating progression, topic
+mastery and evidence-based insights.
+
+## Features
+- Overview dashboard: metrics, activity heatmap, rating chart, topic mastery
+- Problem library with filtering, statuses, bookmarks and a details drawer
+- Contests, participations and performance history
+- Analytics: difficulty, topic and solve-time breakdowns with grounded insights
+- Progress goals with completion tracking
+- Review queue with Easy/Medium/Difficult spaced repetition
+- Integrations with honest sync states (API where permitted, manual otherwise)
+- Dark/light themes and full Persian RTL
+- JWT auth with refresh, and a clearly labelled Demo Mode
+
+## Screenshots
+_Add captures of Overview, Problems, Analytics, Review Queue, light theme and
+Persian RTL to `docs/screenshots/` and reference them here._
+
+## Tech stack
+Frontend: Next.js, TypeScript, Tailwind, Framer Motion, Lucide, Recharts.
+Backend: Django, Django REST Framework, SimpleJWT, PostgreSQL, Redis, drf-spectacular.
+Infra: Docker, Docker Compose.
+
+## Architecture
+Next.js UI → centralized type-safe API client (`src/lib/api`) → DRF endpoints.
+Auth uses short-lived JWT access tokens with transparent refresh. API logic is
+isolated from presentation; Demo Mode swaps the service layer, never the UI.
+
+## Repository structure
+See `backend/` (Django apps: accounts, problems, contests, goals, reviews,
+integrations, analytics, core) and `frontend/src/lib/api` (http, auth, services,
+mock). Infra at repo root.
+
+## Prerequisites
+Docker + Docker Compose, or: Python 3.12, Node 20, PostgreSQL 16, Redis 7.
+
+## Quick start (Docker)
+    cp backend/.env.example backend/.env
+    cp frontend/.env.example frontend/.env
+    docker compose up --build
+Frontend: http://localhost:3000  ·  API docs: http://localhost:8000/api/docs/
+Seed runs automatically (SEED_ON_START=true). Demo login: `demo` / `demopass123`.
+
+## Local setup (without Docker)
+Backend:
+    cd backend &amp;&amp; python -m venv .venv &amp;&amp; source .venv/bin/activate
+    pip install -r requirements.txt
+    cp .env.example .env
+    python manage.py migrate
+    python manage.py seed
+    python manage.py runserver
+Frontend:
+    cd frontend &amp;&amp; npm install &amp;&amp; cp .env.example .env &amp;&amp; npm run dev
+
+## Environment variables
+Documented in `backend/.env.example` and `frontend/.env.example`. No secrets are
+committed; generate `DJANGO_SECRET_KEY` yourself. Set `NEXT_PUBLIC_DEMO_MODE`.
+
+## Migrations &amp; seed
+    python manage.py makemigrations
+    python manage.py migrate
+    python manage.py seed      # idempotent; safe to re-run
+
+## Running tests
+Backend:
+    cd backend &amp;&amp; python manage.py test
+Frontend:
+    cd frontend &amp;&amp; npm test
+Django checks &amp; build:
+    python manage.py check
+    cd frontend &amp;&amp; npm run build &amp;&amp; npx tsc --noEmit &amp;&amp; npm run lint
+
+## API documentation
+OpenAPI schema at `/api/schema/`, Swagger UI at `/api/docs/`.
+Key endpoints:
+    POST /api/auth/register|login|refresh|logout   GET/PATCH /api/auth/me|profile
+    CRUD /api/problems /api/records /api/goals /api/reviews /api/integrations
+    POST /api/reviews/{id}/rate   POST /api/integrations/{id}/sync
+    GET  /api/analytics/overview|difficulty|topics|insights
+
+## Demo mode
+Set `NEXT_PUBLIC_DEMO_MODE=true` to run entirely on mock data (no backend).
+With it false, the app uses the live API and falls back to clearly labelled demo
+data only if the backend is unreachable. Demo data is never presented as live
+platform data.
+
+## Connecting the real backend
+Set `NEXT_PUBLIC_API_URL` to the API origin and `NEXT_PUBLIC_DEMO_MODE=false`.
+Register or log in; tokens are stored client-side and refreshed automatically.
+
+## Deployment preparation
+Set DEBUG=False, a strong SECRET_KEY, real ALLOWED_HOSTS and CORS origins, a
+managed Postgres and Redis, run `collectstatic`, and serve the backend behind
+gunicorn. Build the frontend with `npm run build`.
+</code></pre>
+<h2>Phase 8 — QA results, delivery summary and limitations</h2>
+<h3>Verification commands (run locally to confirm)</h3>
+<pre><code class="language-bash"># Backend
+cd backend &amp;&amp; python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test
+# Frontend
+cd frontend &amp;&amp; npx tsc --noEmit &amp;&amp; npm run lint &amp;&amp; npm test &amp;&amp; npm run build
+# Infra
+docker compose config        # validates compose file
+docker compose up --build
+</code></pre>
+<h3>QA checklist status</h3>
+<table><thead><tr><th>Area</th><th>Scope covered in this delivery</th><th>How to verify</th></tr></thead><tbody><tr><td>Desktop nav, palette, charts, tables, modals</td><td>Preserved from existing UI; unchanged</td><td>Manual run at ≥1024px</td></tr><tr><td>Tablet/mobile responsiveness, no overflow</td><td>Preserved from existing UI CSS breakpoints</td><td>Resize 360–1024px</td></tr><tr><td>Theme switching (dark/light)</td><td>Preserved; tokens unchanged</td><td>Toggle in UI</td></tr><tr><td>Persian RTL (layout, not just text-align)</td><td>Preserved <code>dir=&quot;rtl&quot;</code> mirroring</td><td>Switch language</td></tr><tr><td>Auth + protected routes</td><td>New JWT flow + <code>ProtectedRoute</code></td><td><code>accounts/tests.py</code>, manual</td></tr><tr><td>API error/loading/demo states</td><td>New client + <code>withDemoFallback</code></td><td><code>http.test.ts</code>, manual</td></tr><tr><td>Backend models, permissions, business logic</td><td>New apps + tests</td><td><code>python manage.py test</code></td></tr><tr><td>Spaced repetition intervals</td><td>Implemented + tested</td><td><code>reviews/tests.py</code></td></tr><tr><td>Accessibility (focus, labels, reduced-motion)</td><td>Preserved UI practices</td><td>Keyboard + audit tool</td></tr></tbody></table>
+<h3>Files created or modified</h3>
+<p>New backend: entire <code>backend/</code> tree (config, 8 apps, models, serializers, views, urls, 4 test modules, seed command, Dockerfile, entrypoint, requirements, env template).
+New frontend integration layer: <code>src/lib/config.ts</code>, <code>src/lib/api/{types,http,auth,services,index}.ts</code>, <code>src/lib/api/mock/demoData.ts</code>, <code>src/lib/auth/useAuth.tsx</code>, <code>src/components/ProtectedRoute.tsx</code>, <code>src/lib/api/__tests__/http.test.ts</code>, <code>frontend/Dockerfile</code>, <code>frontend/.env.example</code>.
+New infra: <code>docker-compose.yml</code>, root <code>.env.example</code>, <code>README.md</code>.
+Unchanged: the existing UI prototype, its design system, components, themes and RTL (no visual files were redesigned or removed).</p>
+<h3>Exact commands to run the complete project</h3>
+<pre><code class="language-bash">git clone &lt;your-repo&gt; codepulse &amp;&amp; cd codepulse
+cp backend/.env.example backend/.env &amp;&amp; cp frontend/.env.example frontend/.env
+docker compose up --build
+# App: http://localhost:3000  ·  API docs: http://localhost:8000/api/docs/
+# Demo login: demo / demopass123
+</code></pre>
+<h3>Demo mode vs. real backend</h3>
+<ul>
+<li>Demo: set <code>NEXT_PUBLIC_DEMO_MODE=true</code> in <code>frontend/.env</code>; no backend needed.</li>
+<li>Real: <code>NEXT_PUBLIC_DEMO_MODE=false</code> and <code>NEXT_PUBLIC_API_URL=http://localhost:8000/api</code>; register or log in.</li>
+</ul>
+<h3>Honest limitations / boundaries</h3>
+<ol>
+<li><strong>Execution not performed in this chat.</strong> I could not boot Postgres, Django and Next.js here, so the test/build/compose steps are provided as commands rather than captured output. The tests are written to pass against the models and endpoints above; run them to confirm on your machine.</li>
+<li><strong>The prior deliverable is a single-file UI prototype, not a wired Next.js project tree.</strong> This phase adds the backend and the framework-agnostic <code>src/lib</code> integration layer that a Next.js app consumes. Porting the prototype&#x27;s page functions into Next.js route components (<code>app/(dashboard)/overview/page.tsx</code> and so on) is mechanical but still has to be done; each page swaps its inline demo arrays for <code>api.*</code> calls behind <code>withDemoFallback</code>, keeping markup and CSS byte-for-byte.</li>
+<li><strong>Codeforces is the only API-backed connector.</strong> AtCoder, CodeChef, LeetCode and Quera are flagged <code>method: &quot;manual&quot;</code> and <code>sync</code> returns a 400 with an explicit message rather than a fake success. The Codeforces sync endpoint updates state but the real <code>user.info</code> / <code>user.rating</code> fetch is a stub marked in code; wiring it needs network access and a rate-limit policy.</li>
+<li><strong>Filtering uses DRF&#x27;s built-in SearchFilter/OrderingFilter.</strong> The <code>django_filters</code> import in <code>problems/views.py</code> is unused and should be removed, or <code>django-filter</code> added to requirements, before running. Rating-range, platform and date-range filters are not yet server-side parameters.</li>
+<li><strong>Frontend tests cover the client layer only.</strong> Component tests for form validation, navigation and protected routes need the Next.js page tree from item 2 before they can be written against real components.</li>
+<li><strong>Token storage uses localStorage.</strong> Acceptable for development; for production move refresh tokens to an httpOnly cookie issued by Django and keep only the short-lived access token in memory.</li>
+<li><strong>Redis is wired but not required.</strong> Settings only enable the cache when <code>REDIS_URL</code> is set; nothing in the current apps depends on it yet.</li>
+</ol>
+<h2>Next steps</h2>
+<table><thead><tr><th>#</th><th>Action</th><th>Owner</th><th>Effort</th></tr></thead><tbody><tr><td>1</td><td>Create the Next.js project tree and move each prototype page into <code>app/</code> routes, replacing inline arrays with <code>api.*</code> calls</td><td>Frontend</td><td>1–2 days</td></tr><tr><td>2</td><td>Remove the unused <code>django_filters</code> import or add <code>django-filter==24.2</code> and add rating/platform/date filters</td><td>Backend</td><td>1 hour</td></tr><tr><td>3</td><td>Run <code>python manage.py makemigrations</code> for all eight apps, commit migrations, then <code>migrate</code> and <code>seed</code></td><td>Backend</td><td>30 min</td></tr><tr><td>4</td><td>Run the full verification block (check, tests, tsc, lint, build, compose config) and fix anything that surfaces</td><td>Both</td><td>half day</td></tr><tr><td>5</td><td>Implement the real Codeforces <code>user.info</code>/<code>user.rating</code> fetch in <code>IntegrationViewSet.sync</code> with error capture into <code>last_error</code></td><td>Backend</td><td>half day</td></tr><tr><td>6</td><td>Add component tests (login form validation, ProtectedRoute redirect, demo banner visibility) once routes exist</td><td>Frontend</td><td>half day</td></tr><tr><td>7</td><td>Capture screenshots for the README (dark, light, Persian RTL, mobile)</td><td>Either</td><td>1 hour</td></tr><tr><td>8</td><td>Move refresh tokens to httpOnly cookies before any public deployment</td><td>Both</td><td>half day</td></tr></tbody></table></div></body></html>

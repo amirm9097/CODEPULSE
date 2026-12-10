@@ -1,0 +1,69 @@
+/* Shell-specific layout kept separate so page CSS stays small. Append this
+   file's contents to globals.css or import it there with @import "./shell.css". */
+.cp-sidebar {
+  position: fixed; inset-block: 0; inset-inline-start: 0; z-index: 40;
+  display: flex; flex-direction: column; width: var(--sidebar-w);
+  padding: 18px 12px 12px; background: var(--sidebar);
+  border-inline-end: 1px solid var(--border); transition: transform .2s ease;
+}
+.cp-main { min-height: 100vh; margin-inline-start: var(--sidebar-w); }
+.cp-topbar {
+  position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 14px;
+  height: var(--header-h); padding: 0 28px; backdrop-filter: blur(15px);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+.cp-menu-btn { display: none; }
+.cp-search-btn {
+  display: flex; align-items: center; gap: 8px; width: 225px; height: 36px; padding: 0 9px;
+  color: var(--text-2); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 9px; cursor: pointer;
+}
+kbd { padding: 2px 5px; color: var(--text-3); background: var(--bg-2);
+      border: 1px solid var(--border); border-radius: 4px; font-size: 9px; }
+.brand-mark { position: relative; display: grid; place-items: center; width: 28px; height: 28px; }
+.brand-mark::before { content: ""; width: 21px; height: 21px; border: 2px solid var(--accent);
+  border-radius: 7px 3px 7px 3px; transform: rotate(45deg); }
+.brand-mark::after { content: ""; position: absolute; width: 6px; height: 6px;
+  background: var(--accent-2); border-radius: 50%;
+  box-shadow: 9px 0 0 var(--accent), -5px 8px 0 var(--accent); }
+.workspace { display: flex; align-items: center; gap: 9px; margin: 15px 4px 10px; padding: 10px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.workspace:hover { border-color: var(--border-strong); }
+.workspace-logo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px;
+  color: var(--accent); background: var(--accent-soft); font-size: 12px; font-weight: 700; }
+.nav-label { padding: 13px 11px 5px; color: var(--text-3); font-size: 10px; font-weight: 600;
+  letter-spacing: .11em; text-transform: uppercase; }
+.nav-item { display: flex; align-items: center; gap: 10px; width: 100%; height: 38px;
+  margin: 2px 0; padding: 0 10px; border-radius: 8px; color: var(--text-2);
+  text-decoration: none; transition: color .15s, background .15s; }
+.nav-item:hover { color: var(--text); background: var(--surface); }
+.nav-item[data-active="true"] { color: var(--text); background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--accent); }
+[dir="rtl"] .nav-item[data-active="true"] { box-shadow: inset -2px 0 var(--accent); }
+.profile { display: flex; align-items: center; gap: 9px; padding: 7px; border-radius: 9px;
+  color: inherit; text-decoration: none; }
+.profile:hover { background: var(--surface); }
+.avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
+  color: #fff; background: linear-gradient(140deg, #7778e7, #4a9e9a); font-size: 11px; font-weight: 600; }
+.cp-dialog-backdrop { position: fixed; inset: 0; z-index: 80;
+  background: rgba(1,3,8,.65); backdrop-filter: blur(3px); }
+.cp-dialog { position: fixed; z-index: 81; inset: 0; display: grid; place-items: center; padding: 18px; }
+.cp-dialog-card { width: min(520px,100%); max-height: 88vh; overflow: auto; padding: 20px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px;
+  box-shadow: var(--shadow); }
+.cp-drawer { position: fixed; inset-block: 0; inset-inline-end: 0; z-index: 81;
+  width: min(440px,100%); overflow-y: auto; padding: 22px; background: var(--surface);
+  border-inline-start: 1px solid var(--border); box-shadow: var(--shadow); }
+@media (max-width: 1023px) {
+  .cp-sidebar { transform: translateX(-100%); box-shadow: var(--shadow); }
+  [dir="rtl"] .cp-sidebar { transform: translateX(100%); }
+  .cp-sidebar[data-open="true"] { transform: none; }
+  .cp-main { margin-inline-start: 0; }
+  .cp-menu-btn { display: inline-grid; }
+  .cp-topbar { padding: 0 16px; }
+}
+@media (max-width: 640px) {
+  .cp-search-btn { width: 38px; justify-content: center; padding: 0; }
+  .cp-search-btn span, .cp-search-btn kbd { display: none; }
+}

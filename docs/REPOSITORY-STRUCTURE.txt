@@ -1,0 +1,39 @@
+codepulse/
+├── backend/
+│   ├── manage.py
+│   ├── requirements.txt
+│   ├── Dockerfile
+│   ├── .env.example
+│   ├── entrypoint.sh
+│   ├── config/
+│   │   ├── __init__.py
+│   │   ├── settings.py
+│   │   ├── urls.py
+│   │   └── wsgi.py
+│   └── apps/
+│       ├── accounts/        # custom user, profile, JWT auth, settings
+│       ├── problems/        # problems, tags, solve records, bookmarks
+│       ├── contests/        # contests + participations
+│       ├── goals/           # progress goals
+│       ├── reviews/         # spaced-repetition review queue
+│       ├── integrations/    # platform connectors + sync state
+│       ├── analytics/       # computed performance endpoints
+│       └── core/            # seed command, shared mixins
+├── frontend/
+│   ├── .env.example
+│   ├── Dockerfile
+│   └── src/
+│       ├── lib/
+│       │   ├── config.ts
+│       │   ├── api/
+│       │   │   ├── types.ts
+│       │   │   ├── http.ts
+│       │   │   ├── auth.ts
+│       │   │   ├── services.ts
+│       │   │   ├── index.ts
+│       │   │   └── mock/demoData.ts
+│       │   └── auth/useAuth.tsx
+│       └── components/ProtectedRoute.tsx
+├── docker-compose.yml
+├── .env.example
+└── README.md
